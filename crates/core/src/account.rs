@@ -56,7 +56,7 @@ impl Account {
     pub async fn login(http: &Client, db: &Db, dirs: &Dirs, code: &Secret) -> Result<Account> {
         let tokens = auth::exchange_code(http, code).await?;
         let username = fetch_username(http, &tokens).await?;
-        store_tokens(tokens.clone()).await?;
+        store_tokens(dirs, tokens.clone()).await?;
         db.conn().execute(
             "INSERT INTO accounts (user_id, username, added_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(user_id) DO UPDATE SET username = excluded.username",
@@ -105,7 +105,7 @@ impl Account {
     }
 
     async fn load_info(info: AccountInfo, dirs: &Dirs) -> Result<Account> {
-        let tokens = load_tokens(info.user_id.clone())
+        let tokens = load_tokens(dirs, info.user_id.clone())
             .await?
             .ok_or(Error::NotLoggedIn)?;
         Ok(Account {
@@ -139,18 +139,18 @@ impl Account {
             .locks()
             .join(format!("auth-{}.lock", self.info.user_id));
         let _lock = lock::acquire(&lock_path, Duration::from_secs(30)).await?;
-        if let Some(stored) = load_tokens(self.info.user_id.clone()).await? {
+        if let Some(stored) = load_tokens(&self.dirs, self.info.user_id.clone()).await? {
             self.tokens = stored;
         }
         let old = self.tokens.clone();
         let first = auth::refresh(http, &old).await?;
-        store_tokens(first.clone()).await?;
+        store_tokens(&self.dirs, first.clone()).await?;
         let rotated = first.refresh_token != old.refresh_token;
         self.tokens = first;
         let old_still_valid = if rotated {
             match auth::refresh(http, &old).await {
                 Ok(second) => {
-                    store_tokens(second.clone()).await?;
+                    store_tokens(&self.dirs, second.clone()).await?;
                     self.tokens = second;
                     true
                 }
@@ -170,7 +170,11 @@ impl Account {
     /// (`forget_data`); the account signed out. Its tokens are not needed: an account whose keyring
     /// entry is gone is signed out all the same.
     pub async fn sign_out(db: &Db, dirs: &Dirs, forget: bool) -> Result<AccountInfo> {
-        Self::sign_out_with(db, dirs, forget, |user_id| credentials::delete(&user_id)).await
+        let secrets = dirs.clone();
+        Self::sign_out_with(db, dirs, forget, move |user_id| {
+            credentials::delete(&secrets, &user_id)
+        })
+        .await
     }
 
     async fn sign_out_with(
@@ -194,6 +198,36 @@ impl Account {
         }
         Ok(info)
     }
+}
+
+/// Keeps Slatty's secrets (every known GOG account's session, the Epic account's, the API keys)
+/// in files of their own (`on`) or in the keyring (`credentials::move_secrets`), moving those
+/// already kept. Each session's lock is held meanwhile, so that no refresh stores a token on the
+/// side left.
+pub async fn keep_secrets_in_files(db: &Db, dirs: &Dirs, on: bool) -> Result<()> {
+    let mut gog_users = db
+        .conn()
+        .prepare("SELECT user_id FROM accounts ORDER BY user_id")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    gog_users.retain(|id| crate::paths::check_user_id(id).is_ok());
+    let epic_account = crate::settings::epic_account(db)?
+        .filter(|id| crate::epic::auth::check_account_id(id).is_ok());
+    let mut locks = Vec::new();
+    for id in &gog_users {
+        let path = dirs.locks().join(format!("auth-{id}.lock"));
+        locks.push(lock::acquire(&path, Duration::from_secs(30)).await?);
+    }
+    if let Some(id) = &epic_account {
+        let path = crate::epic::auth::auth_lock(dirs, id);
+        locks.push(lock::acquire(&path, Duration::from_secs(30)).await?);
+    }
+    let dirs = dirs.clone();
+    tokio::task::spawn_blocking(move || {
+        credentials::move_secrets(&dirs, &gog_users, epic_account.as_deref(), on)
+    })
+    .await
+    .expect("keyring task panicked")
 }
 
 /// Deletes what Slatty keeps of an account: its name, its play sessions (those not yet
@@ -237,7 +271,8 @@ pub fn forget_data(db: &Db, dirs: &Dirs, user_id: &str) -> Result<()> {
 pub async fn fresh(http: &Client, dirs: &Dirs, current: &Tokens, force: bool) -> Result<Tokens> {
     let lock_path = dirs.locks().join(format!("auth-{}.lock", current.user_id));
     let _lock = lock::acquire(&lock_path, Duration::from_secs(30)).await?;
-    let (tokens, signed_in) = refresh_base(load_tokens(current.user_id.clone()).await?, current);
+    let stored = load_tokens(dirs, current.user_id.clone()).await?;
+    let (tokens, signed_in) = refresh_base(stored, current);
     if !force && !tokens.is_expired() {
         return Ok(tokens);
     }
@@ -249,7 +284,7 @@ pub async fn fresh(http: &Client, dirs: &Dirs, current: &Tokens, force: bool) ->
         ));
     }
     if signed_in {
-        store_tokens(fresh.clone()).await?;
+        store_tokens(dirs, fresh.clone()).await?;
     }
     Ok(fresh)
 }
@@ -264,14 +299,16 @@ fn refresh_base(stored: Option<Tokens>, current: &Tokens) -> (Tokens, bool) {
     }
 }
 
-async fn store_tokens(tokens: Tokens) -> Result<()> {
-    tokio::task::spawn_blocking(move || credentials::save(&tokens))
+async fn store_tokens(dirs: &Dirs, tokens: Tokens) -> Result<()> {
+    let dirs = dirs.clone();
+    tokio::task::spawn_blocking(move || credentials::save(&dirs, &tokens))
         .await
         .expect("keyring task panicked")
 }
 
-async fn load_tokens(user_id: String) -> Result<Option<Tokens>> {
-    tokio::task::spawn_blocking(move || credentials::load(&user_id))
+async fn load_tokens(dirs: &Dirs, user_id: String) -> Result<Option<Tokens>> {
+    let dirs = dirs.clone();
+    tokio::task::spawn_blocking(move || credentials::load(&dirs, &user_id))
         .await
         .expect("keyring task panicked")
 }

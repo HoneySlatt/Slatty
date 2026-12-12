@@ -38,7 +38,7 @@ become the session supervisor (see [Game sessions](#game-sessions)).
 |---|---|
 | `auth` | Sign-in address, code exchange, token refresh, game-scoped tokens |
 | `account` | The active account; refresh under a lock shared by every process; avatar |
-| `credentials` | The system keyring (Secret Service): GOG and Epic tokens, SteamGridDB and Steam Web API keys |
+| `credentials` | GOG and Epic tokens, SteamGridDB and Steam Web API keys: in the system keyring (Secret Service), or in 0600 files under `<data>/secrets` once that folder exists, the person's choice ([ADR-0040](adr/0040-secrets-in-files-when-chosen.md)) |
 | `secret` | `Secret`, whose `Debug` hides its value |
 | `http` | The shared client; reads retried on transient failures; errors stripped of their address; `gog_only` for addresses a GOG answer names |
 
@@ -858,7 +858,7 @@ Paths follow the XDG variables; the defaults are shown.
 
 | Kind | Location | Rebuilt from |
 |---|---|---|
-| Secrets | System keyring | nowhere (sign in again) |
+| Secrets | System keyring, or `~/.local/share/slatty/secrets/` when chosen | nowhere (sign in again) |
 | State | `~/.local/share/slatty/state.db` (accounts, installs, jobs, sessions, sync history, settings, customisations) | nowhere |
 | Install records | `~/.local/share/slatty/manifests/` | GOG, for the same build |
 | Prefixes, isolated games' homes, backups | `~/.local/share/slatty/{prefixes,homes,backups}/` | nowhere |
@@ -909,8 +909,9 @@ the couch mode, and Windows hosts.
 
 The protections are told from the user's side in [SECURITY.md](../SECURITY.md); in the code:
 
-- no password field; tokens only in the keyring (Comet's short-lived 0600 handoff file aside), never
-  in process arguments or logs, wrapped in `Secret`;
+- no password field; tokens only in the keyring (Comet's short-lived 0600 handoff file aside), or,
+  when the person chooses it, in 0600 files of their own (`credentials`, ADR-0040); never in
+  process arguments or logs, wrapped in `Secret`;
 - network errors stripped of their address (`Error::network`), since some GOG endpoints take tokens
   in the query string; the token sent only to `https://` addresses on `gog.com` (`http::gog_only`);
 - Slatty's folders 0700 and its database 0600, set again at every start;

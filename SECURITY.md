@@ -49,10 +49,18 @@ account), and a game you run without isolation (it runs as you).
   your GOG password.
 - **Tokens in the keyring.** Your session is stored in the system keyring (Secret Service), entry
   `slatty` / `gog:<user id>`. Without a keyring, Slatty refuses to store it rather
-  than write a file. The one exception is Comet's handoff file, below, deleted within seconds. Your
+  than write a file, unless you choose otherwise (below). The other exception is Comet's handoff file, below, deleted within seconds. Your
   SteamGridDB and Steam Web API keys, once given, are kept in the keyring too, and never shown
   again. Once you sign in to Epic Games, its session is kept there too, entry
   `slatty` / `epic:<account id>`.
+- **Sign-in without the keyring, when you choose it.** Where the keyring cannot be unlocked, as in
+  the Steam Deck's Game Mode (it has no window to ask for the keyring's password), Settings →
+  Privacy → **Sign-in without the keyring** moves your sessions and keys to files of their own in
+  `~/.local/share/slatty/secrets/`: the folder readable by you only (0700), each file by you only
+  (0600), written staged then renamed. They are not encrypted: any program running as you, and
+  anyone who can read the disk, can read them, as with Heroic or Lutris. Turning it off moves them
+  back to the keyring and deletes the folder. Off until turned on
+  ([ADR-0040](docs/adr/0040-secrets-in-files-when-chosen.md)).
 - **Tokens stay out of logs, error messages and process arguments.** Some GOG endpoints take
   tokens in the address, so network errors are reported without it. One exception: an Epic game
   takes its sign-in code in its arguments (`-AUTH_PASSWORD=`), as Epic's own launcher gives it,

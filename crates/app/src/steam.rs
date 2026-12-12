@@ -450,8 +450,11 @@ impl App {
                 }
                 if !on {
                     self.drop_web_games();
-                } else if self.steam.web_key.is_none() {
-                    return Task::perform(web_key_saved(), |r| Message::Steam(SteamMsg::WebKey(r)));
+                } else if self.steam.web_key.is_none()
+                    && let Some(core) = &self.core
+                {
+                    let saved = web_key_saved(core.dirs.clone());
+                    return Task::perform(saved, |r| Message::Steam(SteamMsg::WebKey(r)));
                 } else {
                     return self.fetch_owned();
                 }
@@ -464,10 +467,13 @@ impl App {
                     return Task::none();
                 }
                 let key = slatty_core::secret::Secret::new(key);
+                let Some(dirs) = self.core.as_ref().map(|c| c.dirs.clone()) else {
+                    return Task::none();
+                };
                 return Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            slatty_core::credentials::save_key(web::KEY, &key)
+                            slatty_core::credentials::save_key(&dirs, web::KEY, &key)
                         })
                         .await
                         .map_err(|e| e.to_string())?
@@ -478,10 +484,13 @@ impl App {
                 );
             }
             SteamMsg::RemoveWebKey => {
+                let Some(dirs) = self.core.as_ref().map(|c| c.dirs.clone()) else {
+                    return Task::none();
+                };
                 return Task::perform(
-                    async {
-                        tokio::task::spawn_blocking(|| {
-                            slatty_core::credentials::delete_key(web::KEY)
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            slatty_core::credentials::delete_key(&dirs, web::KEY)
                         })
                         .await
                         .map_err(|e| e.to_string())?
@@ -602,7 +611,7 @@ impl App {
         let allowed = self.steam.web_allowed.clone();
         Task::perform(
             async move {
-                let key = web_key().await?;
+                let key = web_key(core.dirs.clone()).await?;
                 if !allowed.load(std::sync::atomic::Ordering::Relaxed) {
                     return Ok(Vec::new());
                 }
@@ -905,8 +914,8 @@ pub fn web_failure(e: slatty_core::Error) -> String {
 }
 
 /// Whether a Steam Web API key is in the keyring, read off the interface thread.
-pub async fn web_key_saved() -> Result<bool, String> {
-    tokio::task::spawn_blocking(|| slatty_core::credentials::load_key(web::KEY))
+pub async fn web_key_saved(dirs: slatty_core::paths::Dirs) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || slatty_core::credentials::load_key(&dirs, web::KEY))
         .await
         .map_err(|e| e.to_string())?
         .map(|key| key.is_some())
@@ -914,8 +923,8 @@ pub async fn web_key_saved() -> Result<bool, String> {
 }
 
 /// The Steam Web API key, from the keyring.
-async fn web_key() -> Result<slatty_core::secret::Secret, String> {
-    tokio::task::spawn_blocking(|| slatty_core::credentials::load_key(web::KEY))
+async fn web_key(dirs: slatty_core::paths::Dirs) -> Result<slatty_core::secret::Secret, String> {
+    tokio::task::spawn_blocking(move || slatty_core::credentials::load_key(&dirs, web::KEY))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?
@@ -968,10 +977,7 @@ pub fn load_achievements(
     game_id: String,
     icons: bool,
     account: u64,
-    web: Option<(
-        slatty_core::http::HttpClient,
-        std::sync::Arc<std::sync::atomic::AtomicBool>,
-    )>,
+    web: Option<(crate::Core, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
 ) -> Task<Message> {
     let id = game_id.clone();
     Task::perform(
@@ -995,9 +1001,9 @@ pub fn load_achievements(
                 {
                     Err("Steam's Web API is turned off.".to_string())
                 }
-                (None, Some((http, allowed))) => {
-                    let key = web_key().await?;
-                    web::achievements(&http, &key, account, app, icons, &allowed)
+                (None, Some((core, allowed))) => {
+                    let key = web_key(core.dirs.clone()).await?;
+                    web::achievements(&core.http, &key, account, app, icons, &allowed)
                         .await
                         .map_err(|e| e.to_string())
                 }

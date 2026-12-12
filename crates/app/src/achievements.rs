@@ -35,8 +35,8 @@ impl App {
             let web = self
                 .asks_steam_web()
                 .then(|| {
-                    let http = self.core.as_ref()?.http.clone();
-                    Some((http, self.steam.web_allowed.clone()))
+                    let core = self.core.clone()?;
+                    Some((core, self.steam.web_allowed.clone()))
                 })
                 .flatten();
             return crate::steam::load_achievements(game_id, self.steam.images, account, web);

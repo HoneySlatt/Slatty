@@ -214,7 +214,7 @@ impl App {
                 p.choices = None;
                 return Task::perform(
                     async move {
-                        let key = key().await?;
+                        let key = key(core.dirs.clone()).await?;
                         steamgriddb::search(&core.http, &key, &name)
                             .await
                             .map_err(refused_key)
@@ -257,7 +257,7 @@ impl App {
                 };
                 return Task::perform(
                     async move {
-                        let key = key().await?;
+                        let key = key(core.dirs.clone()).await?;
                         steamgriddb::art(&core.http, &key, id, kind)
                             .await
                             .map_err(refused_key)
@@ -480,8 +480,8 @@ impl EditDraft {
 }
 
 /// The SteamGridDB API key, from the keyring.
-async fn key() -> Result<slatty_core::secret::Secret, String> {
-    tokio::task::spawn_blocking(|| slatty_core::credentials::load_key(steamgriddb::KEY))
+async fn key(dirs: slatty_core::paths::Dirs) -> Result<slatty_core::secret::Secret, String> {
+    tokio::task::spawn_blocking(move || slatty_core::credentials::load_key(&dirs, steamgriddb::KEY))
         .await
         .map_err(err)?
         .map_err(err)?

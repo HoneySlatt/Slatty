@@ -229,6 +229,8 @@ pub struct App {
     pub game_achievements: bool,
     /// Whether Windows games installed from now on run isolated from the user's files.
     pub isolate_new_games: bool,
+    /// Whether secrets are kept in files rather than in the keyring (Settings → Privacy).
+    pub secrets_in_files: bool,
     /// Whether achievements can be unlocked and cleared by hand (Settings → Advanced).
     pub manual_achievements: bool,
     /// Covers and backgrounds from SteamGridDB in Edit game (Settings → Advanced), and whether its
@@ -407,6 +409,7 @@ impl Default for App {
             report_playtime: true,
             game_achievements: false,
             isolate_new_games: true,
+            secrets_in_files: false,
             manual_achievements: false,
             steamgriddb: false,
             steamgriddb_key: None,
@@ -936,6 +939,7 @@ impl App {
                 self.report_playtime = boot.report_playtime;
                 self.game_achievements = boot.game_achievements;
                 self.isolate_new_games = boot.isolate_new_games;
+                self.secrets_in_files = boot.secrets_in_files;
                 self.manual_achievements = boot.manual_achievements;
                 self.steamgriddb = boot.steamgriddb;
                 self.launch_choices = boot.launch_choices;
@@ -1027,27 +1031,32 @@ impl App {
                 // cut off resumed, while signed in.
                 let resume = self.resume_interrupted();
                 let check = self.update_updates(updates::UpdatesMsg::Check);
-                // Whether the keys are in the keyring, asked once the library shows: a locked
-                // keyring holds a read until its prompt is answered. Unanswered, as before, they
-                // stay unknown.
+                // Whether the keys are kept, asked once the library shows: a locked keyring holds
+                // a read until its prompt is answered. Unanswered, as before, they stay unknown.
+                let dirs = self.core.as_ref().expect("just set").dirs.clone();
                 let web_key = match boot.steam_web_api {
-                    true => Task::future(steam::web_key_saved()).then(|saved| match saved {
-                        Ok(saved) => Task::done(Message::Steam(steam::SteamMsg::WebKey(Ok(saved)))),
-                        Err(_) => Task::none(),
-                    }),
-                    false => Task::none(),
-                };
-                let griddb_key = match boot.steamgriddb {
                     true => {
-                        Task::future(settings::steamgriddb_key_saved()).then(|saved| match saved {
-                            Ok(saved) => Task::done(Message::Settings(
-                                SettingsMsg::SteamGridDbKey(Ok(saved)),
-                            )),
+                        Task::future(steam::web_key_saved(dirs.clone())).then(|saved| match saved {
+                            Ok(saved) => {
+                                Task::done(Message::Steam(steam::SteamMsg::WebKey(Ok(saved))))
+                            }
                             Err(_) => Task::none(),
                         })
                     }
                     false => Task::none(),
                 };
+                let griddb_key =
+                    match boot.steamgriddb {
+                        true => Task::future(settings::steamgriddb_key_saved(dirs)).then(|saved| {
+                            match saved {
+                                Ok(saved) => Task::done(Message::Settings(
+                                    SettingsMsg::SteamGridDbKey(Ok(saved)),
+                                )),
+                                Err(_) => Task::none(),
+                            }
+                        }),
+                        false => Task::none(),
+                    };
                 let tasks = [
                     avatar,
                     resume,

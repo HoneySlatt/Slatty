@@ -85,6 +85,16 @@ pub fn sync_filesystem(path: &Path) -> Result<()> {
 
 /// Writes to a sibling temp file, fsyncs, then renames over `path`.
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    write_staged(path, data, false)
+}
+
+/// `write_atomic` for a secret: on Linux the file is readable by its owner only (0600) from the
+/// moment it exists. On Windows it takes the access of its folder, the user's profile.
+pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
+    write_staged(path, data, true)
+}
+
+fn write_staged(path: &Path, data: &[u8], private: bool) -> Result<()> {
     let parent = path.parent().ok_or_else(|| {
         Error::io(
             path.display().to_string(),
@@ -93,9 +103,16 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     })?;
     crate::paths::ensure_dir(parent)?;
     let tmp = temp_sibling(path);
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let mut f = options
         .open(&tmp)
         .map_err(|e| Error::io(format!("create {}", tmp.display()), e))?;
     let result = (|| {

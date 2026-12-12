@@ -46,8 +46,9 @@ almost blank page on `embed.gog.com`: copy its full address, paste it into Slatt
 (**Paste**, then **Sign in**), and you are in.
 
 That address holds a one-time code, which Slatty exchanges for a session. The session is
-kept in your system keyring, never in a file of its own. GOG accepts no other way for a launcher
-other than Galaxy to sign in, which is why the address is pasted back.
+kept in your system keyring, unless you turn on **Sign-in without the keyring** (Settings →
+Privacy). GOG accepts no other way for a launcher other than Galaxy to sign in, which is why the
+address is pasted back.
 
 `slatty auth status` shows the account and when its session expires; it renews itself.
 
@@ -923,7 +924,8 @@ everything that leaves your computer, and when.
 | **Manual achievements** | Off | Adds Unlock, Clear and Unlock all beside a game's achievements |
 | **SteamGridDB** | Off | Offers SteamGridDB's covers and backgrounds in Edit game, with your own **API key** (free, from steamgriddb.com under Preferences → API). Searching sends the name you type and your key to SteamGridDB |
 
-Keys you paste go to the system keyring and are never shown again; **Remove** deletes them.
+Keys you paste go to the system keyring (or to files, with **Sign-in without the keyring**) and
+are never shown again; **Remove** deletes them.
 
 ### About
 
@@ -940,6 +942,7 @@ Folders follow the XDG variables (`XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG
 | System keyring, `slatty` / `gog:<user id>` | Your GOG session |
 | System keyring, `slatty` / `epic:<account id>` | Your Epic Games session, once signed in |
 | System keyring, `slatty` / `key:steamgriddb`, `key:steam-web-api` | Your SteamGridDB and Steam Web API keys, once saved |
+| `~/.local/share/slatty/secrets/` | The same sessions and keys instead, once **Sign-in without the keyring** is on (`gog-<user id>`, `epic-<account id>`, `key-steamgriddb`, `key-steam-web-api`) |
 | `~/.local/share/slatty/state.db` | Accounts, installed games, sessions, cloud sync history, settings, your changes to games |
 | `~/.local/share/slatty/prefixes/<id>/` | Wine prefixes (most saves live here) |
 | `~/.local/share/slatty/homes/<id>/` | The home folders of isolated games, a Linux game's saves among them. Kept when the game is uninstalled |
@@ -977,6 +980,7 @@ identifiers of its own, and Comet's holds game client identifiers.
 | Achievements are not reported | **Achievements in game** must be on. Then `~/.local/state/slatty/logs/comet.log`; `slatty doctor` must find `GalaxyCommunication.exe` |
 | `slatty doctor` says Comet's port is busy | Another Comet runs, usually Heroic's: close the game in Heroic |
 | "secret storage unavailable" | A Secret Service keyring (GNOME Keyring, the one checked; KeePassXC or KWallet with its Secret Service bridge, not tried yet) must be running and unlocked |
+| On a Steam Deck, play time, achievements and cloud saves fail in Game Mode only | Game Mode cannot ask for the keyring's password. In Desktop Mode, turn on Settings → Privacy → **Sign-in without the keyring** |
 | A cloud conflict blocks the launch | Open the Cloud saves drawer, or `slatty cloud diff <id>` then `slatty cloud sync <id> --prefer local` or `--prefer remote` |
 | A session was cut off (crash, power cut) | The next launch says so. Check `slatty cloud status <id>` before playing |
 | "another operation on this game is running" | An install, update, repair, uninstall, cloud sync or session of that game still runs, maybe from the command line, or the game itself still runs. Wait for it to end |

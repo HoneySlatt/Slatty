@@ -17,7 +17,7 @@ repository, which can be a little after it was taken.
 | [0001](0001-rust-with-proton-umu-and-comet-outside.md) | Rust for the whole application; Proton, umu and Comet stay external tools | Accepted |
 | [0002](0002-gpl-3-0-or-later.md) | GPL-3.0-or-later | Accepted |
 | [0003](0003-sqlite-through-rusqlite-behind-a-mutex.md) | The state database: SQLite through rusqlite, behind a mutex | Accepted |
-| [0004](0004-tokens-only-in-the-system-keyring.md) | Tokens only in the system keyring | Accepted |
+| [0004](0004-tokens-only-in-the-system-keyring.md) | Tokens only in the system keyring | Accepted; amended by 0040 |
 | [0005](0005-every-third-party-off-until-turned-on.md) | Every third party off until turned on; no telemetry | Accepted |
 | [0006](0006-sign-in-in-the-system-browser.md) | Sign-in in the system browser, the address pasted back; no web view | Accepted |
 | [0007](0007-linux-builds-from-offline-installers.md) | GOG's Linux builds from its offline installers, read file by file | Accepted |
@@ -53,3 +53,4 @@ repository, which can be a little after it was taken.
 | [0037](0037-core-dumps-kept-off.md) | Core dumps kept off for Slatty and the programs it starts, on Linux | Accepted |
 | [0038](0038-long-operations-owned-by-the-core.md) | Long operations owned by the core; the interface's state free of any framework | Accepted; supersedes 0019; amends 0034 (where the downloads' rules live) |
 | [0039](0039-rust-toolchain-review-at-resumption.md) | Rust toolchain review at resumption | Accepted |
+| [0040](0040-secrets-in-files-when-chosen.md) | Secrets in files of their own, when the person chooses it | Accepted; amends 0004 |

@@ -289,6 +289,9 @@ pub enum SettingsMsg {
     ControllerCompatibility(String, bool),
     /// Whether achievements can be unlocked and cleared by hand.
     ManualAchievements(bool),
+    /// Whether secrets are kept in files rather than in the keyring: asked, then done or not.
+    SecretsInFiles(bool),
+    SecretsMoved(bool, Result<(), String>),
     /// Whether Edit game offers art from SteamGridDB.
     SteamGridDb(bool),
     SteamGridDbKeyInput(String),
@@ -500,7 +503,7 @@ impl App {
                     self.notify_error(e.to_string());
                 }
                 if on && self.steamgriddb_key.is_none() {
-                    return Task::perform(steamgriddb_key_saved(), |r| {
+                    return Task::perform(steamgriddb_key_saved(core.dirs.clone()), |r| {
                         Message::Settings(SettingsMsg::SteamGridDbKey(r))
                     });
                 }
@@ -516,7 +519,7 @@ impl App {
                 return Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            credentials::save_key(steamgriddb::KEY, &key)
+                            credentials::save_key(&core.dirs, steamgriddb::KEY, &key)
                         })
                         .await
                         .map_err(err)?
@@ -528,12 +531,14 @@ impl App {
             }
             SettingsMsg::RemoveSteamGridDbKey => {
                 return Task::perform(
-                    async {
-                        tokio::task::spawn_blocking(|| credentials::delete_key(steamgriddb::KEY))
-                            .await
-                            .map_err(err)?
-                            .map(|()| false)
-                            .map_err(err)
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            credentials::delete_key(&core.dirs, steamgriddb::KEY)
+                        })
+                        .await
+                        .map_err(err)?
+                        .map(|()| false)
+                        .map_err(err)
                     },
                     |r| Message::Settings(SettingsMsg::SteamGridDbKey(r)),
                 );
@@ -544,6 +549,24 @@ impl App {
                 if slatty_core::auth::open_in_browser(&steamgriddb::key_page()).is_err() {
                     self.notify_error(format!("Open {} in your browser.", steamgriddb::KEY_PAGE));
                 }
+            }
+            SettingsMsg::SecretsInFiles(on) => {
+                return Task::perform(
+                    async move {
+                        slatty_core::account::keep_secrets_in_files(&core.db, &core.dirs, on)
+                            .await
+                            .map_err(err)
+                    },
+                    move |r| Message::Settings(SettingsMsg::SecretsMoved(on, r)),
+                );
+            }
+            SettingsMsg::SecretsMoved(on, Ok(())) => self.secrets_in_files = on,
+            SettingsMsg::SecretsMoved(on, Err(e)) => {
+                let way = if on { "out of" } else { "back to" };
+                self.notify_error(format!(
+                    "Could not move your sign-in {way} the keyring: {e}. Unlock the keyring \
+                     first (on a Steam Deck, in Desktop Mode)."
+                ));
             }
             SettingsMsg::ReportPlaytime(on) => {
                 self.report_playtime = on;
@@ -683,8 +706,8 @@ impl App {
 }
 
 /// Whether a SteamGridDB API key is in the keyring, read off the interface thread.
-pub async fn steamgriddb_key_saved() -> Result<bool, String> {
-    tokio::task::spawn_blocking(|| credentials::load_key(steamgriddb::KEY))
+pub async fn steamgriddb_key_saved(dirs: slatty_core::paths::Dirs) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || credentials::load_key(&dirs, steamgriddb::KEY))
         .await
         .map_err(err)?
         .map(|key| key.is_some())

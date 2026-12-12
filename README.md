@@ -59,7 +59,8 @@ hardware, and what was not yet, is in [docs/compatibility.md](docs/compatibility
   disk) to a 4K 240 Hz desktop. Only the desktop is measured so far
   ([quality bar](docs/ROADMAP.md#quality-bar)).
 - A Secret Service keyring: GNOME Keyring (the one checked), or KeePassXC or KWallet with its
-  Secret Service bridge (not tried yet).
+  Secret Service bridge (not tried yet). Where it cannot be unlocked (the Steam Deck's Game Mode),
+  the sign-in can be kept in files only you can read instead.
 - [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) (checked with 1.4) and a
   Proton build: Steam's, umu's, one in `~/.local/share/Steam/compatibilitytools.d`, or one Slatty
   downloads (Settings → Runners).
@@ -118,7 +119,8 @@ The [user guide](docs/user-guide.md) covers the window, and the
 ## Security and privacy
 
 - You sign in on GOG's own page; Slatty never sees your password. Your session is kept in the
-  system keyring, never in a log or a process argument.
+  system keyring (or, when you choose it, files only you can read), never in a log or a process
+  argument.
 - No telemetry. Every host Slatty contacts besides GOG is listed in
   [SECURITY.md](SECURITY.md#what-leaves-your-computer); the optional ones are off until you turn
   them on.

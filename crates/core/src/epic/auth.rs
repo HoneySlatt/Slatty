@@ -176,16 +176,17 @@ async fn token_request(
     serde_json::from_slice(&raw).map_err(|e| Error::parse(context, e))
 }
 
-/// Signs in with the code Epic showed: the tokens go to the keyring, the account id to the
-/// settings.
-pub async fn sign_in(http: &Client, db: &Db, code: &Secret) -> Result<Tokens> {
+/// Signs in with the code Epic showed: the tokens go to the keyring (`credentials`), the account
+/// id to the settings.
+pub async fn sign_in(http: &Client, db: &Db, dirs: &Dirs, code: &Secret) -> Result<Tokens> {
     let tokens = exchange_code(http, code).await?;
-    store(tokens.clone()).await?;
+    store(dirs, tokens.clone()).await?;
     let before = settings::epic_account(db)?;
     settings::set_epic_account(db, Some(&tokens.account_id))?;
     // Another account signed in before: its session leaves the keyring, out of reach otherwise.
     if let Some(before) = before.filter(|b| *b != tokens.account_id) {
-        tokio::task::spawn_blocking(move || credentials::delete_epic(&before))
+        let dirs = dirs.clone();
+        tokio::task::spawn_blocking(move || credentials::delete_epic(&dirs, &before))
             .await
             .expect("keyring task panicked")?;
     }
@@ -207,8 +208,8 @@ pub async fn sign_out(db: &Db, dirs: &Dirs) -> Result<Option<String>> {
             "another Epic account was signed in meanwhile; it stays signed in".into(),
         ));
     }
-    let id = account_id.clone();
-    tokio::task::spawn_blocking(move || credentials::delete_epic(&id))
+    let (id, secrets) = (account_id.clone(), dirs.clone());
+    tokio::task::spawn_blocking(move || credentials::delete_epic(&secrets, &id))
         .await
         .expect("keyring task panicked")?;
     settings::set_epic_account(db, None)?;
@@ -216,7 +217,7 @@ pub async fn sign_out(db: &Db, dirs: &Dirs) -> Result<Option<String>> {
 }
 
 /// Held while the account's tokens are refreshed or deleted.
-fn auth_lock(dirs: &Dirs, account_id: &str) -> std::path::PathBuf {
+pub(crate) fn auth_lock(dirs: &Dirs, account_id: &str) -> std::path::PathBuf {
     dirs.locks().join(format!("epic-auth-{account_id}.lock"))
 }
 
@@ -238,8 +239,8 @@ pub async fn fresh(http: &Client, db: &Db, dirs: &Dirs) -> Result<Tokens> {
     let account_id = settings::epic_account(db)?.ok_or(Error::NotLoggedIn)?;
     check_account_id(&account_id)?;
     let _lock = lock::acquire(&auth_lock(dirs, &account_id), Duration::from_secs(30)).await?;
-    let id = account_id.clone();
-    let tokens = tokio::task::spawn_blocking(move || credentials::load_epic(&id))
+    let (id, secrets) = (account_id.clone(), dirs.clone());
+    let tokens = tokio::task::spawn_blocking(move || credentials::load_epic(&secrets, &id))
         .await
         .expect("keyring task panicked")?
         .ok_or(Error::NotLoggedIn)?;
@@ -261,12 +262,13 @@ pub async fn fresh(http: &Client, db: &Db, dirs: &Dirs) -> Result<Tokens> {
     if settings::epic_account(db)?.as_deref() != Some(account_id.as_str()) {
         return Err(Error::NotLoggedIn);
     }
-    store(fresh.clone()).await?;
+    store(dirs, fresh.clone()).await?;
     Ok(fresh)
 }
 
-async fn store(tokens: Tokens) -> Result<()> {
-    tokio::task::spawn_blocking(move || credentials::save_epic(&tokens))
+async fn store(dirs: &Dirs, tokens: Tokens) -> Result<()> {
+    let dirs = dirs.clone();
+    tokio::task::spawn_blocking(move || credentials::save_epic(&dirs, &tokens))
         .await
         .expect("keyring task panicked")
 }

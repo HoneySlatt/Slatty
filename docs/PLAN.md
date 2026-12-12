@@ -34,6 +34,10 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
   ([ADR-0038](adr/0038-long-operations-owned-by-the-core.md)); then the views on uwui, in signals
   over them, with French and accessibility at level AA. Read first [the known debt](#known-debt)
   and the open decisions of [ROADMAP.md](ROADMAP.md#open).
+- **A fix during the pause, 2026-12-12**: on the owner's Steam Deck, Game Mode could not unlock
+  the keyring, so play time, achievements and cloud saves failed there. The owner chose
+  **Sign-in without the keyring** ([ADR-0040](adr/0040-secrets-in-files-when-chosen.md)); checked
+  against a throwaway gnome-keyring locked with no prompter, not yet in a real Game Mode session.
 - **The audit of 2026-11-17** ([audits/2026-11-17-architecture.md](audits/2026-11-17-architecture.md))
   found what to do before and during the port, two items proposed as exceptions to the pause (game
   files the person changed, a cloud file sent again with the same content); each waits for the

@@ -454,3 +454,30 @@ fn steamgriddb_is_off_until_turned_on_and_its_key_is_never_shown() {
     assert!(ui.find("Saved in the system keyring").is_ok());
     assert!(ui.find("Remove").is_ok());
 }
+
+/// The switch shows where secrets are once they moved; a move the keyring refused leaves it as it
+/// was and says how to unlock the keyring. The move itself is tested in the core, against a fake
+/// keyring: here it would reach the real one.
+#[test]
+fn sign_in_without_the_keyring_shows_where_secrets_are() {
+    use crate::settings::SettingsMsg;
+    let mut app = library_app();
+    app.page = Page::Settings;
+    app.window = Size::new(1440.0, 1900.0);
+    assert!(!app.secrets_in_files, "the keyring until turned on");
+    {
+        let mut ui = Simulator::with_size(settings(), iced_size(app.window), app.view());
+        assert!(ui.find("Sign-in without the keyring").is_ok());
+    }
+
+    let refused = Err("[FAKE] locked".to_string());
+    let _ = app.update(Message::Settings(SettingsMsg::SecretsMoved(true, refused)));
+    assert!(!app.secrets_in_files);
+    let notice = app.notice.as_ref().expect("an error shows");
+    assert!(notice.error && notice.text.contains("Desktop Mode"));
+
+    let _ = app.update(Message::Settings(SettingsMsg::SecretsMoved(true, Ok(()))));
+    assert!(app.secrets_in_files);
+    let _ = app.update(Message::Settings(SettingsMsg::SecretsMoved(false, Ok(()))));
+    assert!(!app.secrets_in_files);
+}

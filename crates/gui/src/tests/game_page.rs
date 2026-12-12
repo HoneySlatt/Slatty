@@ -284,6 +284,7 @@ pub(super) fn booted(installs: Vec<Install>, interrupted: &[&str]) -> Message {
         game_achievements: false,
         isolate_new_games: true,
         manual_achievements: false,
+        secrets_in_files: false,
         steamgriddb: false,
         steam_found: None,
         steam_games: false,

@@ -59,7 +59,7 @@ async fn login(ctx: &Ctx, no_browser: bool) -> Result<()> {
         .read_line(&mut line)
         .context("reading the pasted code")?;
     let code = auth::extract_code(&line)?;
-    let tokens = auth::sign_in(&ctx.http, &ctx.db, &code).await?;
+    let tokens = auth::sign_in(&ctx.http, &ctx.db, &ctx.dirs, &code).await?;
     println!(
         "Signed in to Epic Games as {}.",
         shown(&tokens.display_name)

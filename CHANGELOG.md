@@ -21,6 +21,10 @@ until 1.0, a minor version may change commands and on-disk formats.
 
 ### Fixed
 
+- On a Steam Deck, play time, achievements and cloud saves failed in Game Mode, whose keyring
+  cannot be unlocked. **Sign-in without the keyring** (Settings → Privacy, off until turned on)
+  keeps the GOG and Epic sessions and the API keys in files only you can read instead; turn it on
+  in Desktop Mode.
 - On Linux, a save folder deleted and made again is told from the old one by its creation time
   too, not only by its disk and inode, which ext4 can give back: the sync no longer trusts the old folder's
   history, under which a new game could be uploaded over the cloud's progress without a conflict.

@@ -40,6 +40,8 @@ pub struct Boot {
     pub game_achievements: bool,
     pub isolate_new_games: bool,
     pub manual_achievements: bool,
+    /// Whether secrets are kept in files rather than in the keyring.
+    pub secrets_in_files: bool,
     /// Whether SteamGridDB is turned on; whether its key is in the keyring is asked once the
     /// library shows.
     pub steamgriddb: bool,
@@ -286,6 +288,7 @@ async fn boot() -> Result<Boot, String> {
     let game_achievements = slatty_core::settings::game_achievements(&db).map_err(err)?;
     let isolate_new_games = slatty_core::settings::isolate_new_games(&db).map_err(err)?;
     let manual_achievements = slatty_core::settings::manual_achievements(&db).map_err(err)?;
+    let secrets_in_files = slatty_core::credentials::in_files(&dirs);
     let steam_games = slatty_core::settings::steam_games(&db).map_err(err)?;
     let steam_images = slatty_core::settings::steam_images(&db).map_err(err)?;
     let steam_web_api = slatty_core::settings::steam_web_api(&db).map_err(err)?;
@@ -376,6 +379,7 @@ async fn boot() -> Result<Boot, String> {
         game_achievements,
         isolate_new_games,
         manual_achievements,
+        secrets_in_files,
         steamgriddb,
         steam_found,
         steam_games,

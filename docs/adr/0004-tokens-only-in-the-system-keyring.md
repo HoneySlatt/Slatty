@@ -1,6 +1,7 @@
 # 0004. Tokens only in the system keyring
 
-- Status: Accepted
+- Status: Accepted; amended by [0040](0040-secrets-in-files-when-chosen.md) (files of their own,
+  when the person chooses it)
 - Date: 2026-10-09
 
 ## Context

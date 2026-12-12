@@ -99,7 +99,7 @@ impl App {
                 self.epic.signing_in = true;
                 return Task::perform(
                     async move {
-                        let tokens = auth::sign_in(&core.http, &core.db, &code)
+                        let tokens = auth::sign_in(&core.http, &core.db, &core.dirs, &code)
                             .await
                             .map_err(err)?;
                         Ok((tokens.account_id, tokens.display_name))

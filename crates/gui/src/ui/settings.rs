@@ -306,6 +306,20 @@ impl App {
                 ),
                 None,
             ),
+            setting(
+                wide,
+                "Sign-in without the keyring",
+                switch(
+                    self.secrets_in_files,
+                    SettingsMsg::SecretsInFiles,
+                    "Keeps your GOG and Epic sign-ins and your API keys in files only you can \
+                     read, in Slatty's data folder, rather than in the system keyring: for a \
+                     session where the keyring cannot be unlocked, as the Steam Deck's Game \
+                     Mode. Anyone who can read your files or the disk can read them. Turn it on \
+                     or off where the keyring is unlocked (Desktop Mode).",
+                ),
+                None,
+            ),
             note(
                 "No telemetry: Slatty talks to GOG, to the download servers GOG names, \
                  to umu's database when allowed above, to GitHub once Proton downloads are \

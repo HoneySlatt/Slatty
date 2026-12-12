@@ -111,8 +111,9 @@ The library stays fluid at **10,000 games**
 
 ### Secrets and privacy
 
-- Tokens live only in the system keyring: never in a file (but Comet's short-lived 0600 handoff),
-  a log, an error message or a process argument.
+- Tokens live only in the system keyring, or in `<data>/secrets` when the person chose it
+  (ADR-0040), always through `credentials`: never in another file (but Comet's short-lived 0600
+  handoff), a log, an error message or a process argument.
 - Sensitive values are wrapped in `secret::Secret`.
 - `reqwest` errors become `Error::network(context, e)`, which strips the URL.
 - The account's token goes only through `http::gog_only`, to an address a GOG answer names.

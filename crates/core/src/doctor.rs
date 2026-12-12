@@ -123,21 +123,26 @@ pub fn run(dirs: &Dirs) -> Vec<Check> {
             detail: format!("`{program}` not found in PATH"),
         },
     };
-    let keyring = match keyring::Entry::store_status() {
-        Ok(()) => Check {
-            name: "secret storage",
-            ok: true,
-            detail: "system keyring available".into(),
-        },
-        Err(e) => Check {
-            name: "secret storage",
-            ok: false,
-            detail: e.to_string(),
-        },
+    // Kept in files, the keyring is not asked at all: Game Mode's would not answer.
+    let (ok, detail) = if crate::credentials::in_files(dirs) {
+        let folder = crate::credentials::folder(dirs);
+        (
+            true,
+            format!("files only you can read, in {}", folder.display()),
+        )
+    } else {
+        match keyring::Entry::store_status() {
+            Ok(()) => (true, "system keyring available".into()),
+            Err(e) => (false, e.to_string()),
+        }
+    };
+    let keyring = Check {
+        name: "secret storage",
+        ok,
+        detail,
     };
     #[cfg(windows)]
     {
-        let _ = dirs;
         return vec![keyring];
     }
     #[cfg(unix)]
