@@ -56,6 +56,10 @@ until 1.0, a minor version may change commands and on-disk formats.
 
 ### Security
 
+- `serde_json` 1.0.157 and `url` 2.5.9, which fix a JSON value nested deeply enough to overflow
+  the stack, raw JSON values taken unchecked, and a nested `blob:` address overflowing the stack;
+  `serde`, `pin-project-lite`, `owned_ttf_parser` and `ab_glyph` move off versions withdrawn from
+  crates.io.
 - The clipboard library used on Windows is `clipboard-win` 5.4.3, through Iced: 5.4.1, built
   before, was withdrawn from crates.io by its author.
 - On Linux, a crash of Slatty no longer leaves a core dump, which could hold your session tokens:
