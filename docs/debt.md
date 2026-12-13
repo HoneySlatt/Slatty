@@ -7,6 +7,10 @@ removed when it is paid; the current stage's plan is in [PLAN.md](PLAN.md).
 - **Iced's and zbus's unmaintained crates** (`rustybuzz`, `ttf-parser`, `zbus_names`, `zvariant`,
   `zvariant_derive`) are ignored in `deny.toml`, each with its reason; they go with Iced
   (Stage 5) and with zbus 6.
+- **chrono is unmaintained** (RUSTSEC-2026-0543, no fixed release) and ignored in `deny.toml`
+  since 2026-12-13, on the owner's go. Slatty uses it itself, in about thirty files (the current
+  time, dates from GOG, Epic and Steam, the local time shown); it is to be replaced by `jiff` or
+  `time` at the resumption (Stage 5), a decision for then.
 - **Not checked for real**: the couch mode on a Steam Deck (Stage 6) and on a television; emulated
   games in each emulator; the rest is listed in [compatibility.md](compatibility.md).
 - **The lowest hardware tier and the Steam Deck are not measured**

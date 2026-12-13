@@ -11,12 +11,15 @@ yanked = "deny"
 # The last three come with zbus 5, which talks to the session's D-Bus (the keyring through
 # `keyring`, and desktop notifications). They live on inside zbus 6, which `keyring` does not use
 # yet; they read only what the session bus sends.
+# chrono is Slatty's own, for dates: it has no fixed release; it is to be replaced by jiff or time
+# when Slatty resumes (Stage 5). It parses the dates GOG, Epic and Steam send and the local time.
 ignore = [
   { id = "RUSTSEC-2026-0206", reason = "rustybuzz: unmaintained, text shaping in Iced's SVG rendering" },
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained, font reading in Iced's text and SVG rendering" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained, merged into zbus 6; D-Bus names for the keyring and notifications" },
   { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained, merged into zbus 6; D-Bus messages for the keyring and notifications" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained, merged into zbus 6; derives for zvariant" },
+  { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, no fixed release; Slatty's dates, to be replaced by jiff or time in Stage 5" },
 ]
 
 [licenses]
