@@ -10,7 +10,12 @@ removed when it is paid; the current stage's plan is in [PLAN.md](PLAN.md).
 - **chrono is unmaintained** (RUSTSEC-2026-0543, no fixed release) and ignored in `deny.toml`
   since 2026-12-13, on the owner's go. Slatty uses it itself, in about thirty files (the current
   time, dates from GOG, Epic and Steam, the local time shown); it is to be replaced by `jiff` or
-  `time` at the resumption (Stage 5), a decision for then.
+  `time` at the resumption (Stage 5), a decision for then
+  ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)).
+- **Nothing tells of new versions** of Rust, the crates or the flake's inputs: the weekly CI run
+  reports security advisories only. The workspace declares Rust 1.90 while 1.100 is out
+  ([ADR-0039](adr/0039-rust-toolchain-review-at-resumption.md)). Paid by
+  [M5.4](PLAN.md#m54--a-watch-for-new-versions).
 - **Not checked for real**: the couch mode on a Steam Deck (Stage 6) and on a television; emulated
   games in each emulator; the rest is listed in [compatibility.md](compatibility.md).
 - **The lowest hardware tier and the Steam Deck are not measured**
@@ -56,19 +61,23 @@ removed when it is paid; the current stage's plan is in [PLAN.md](PLAN.md).
 - **Game files the person changed are not protected**: repair and updates replace, and uninstall
   deletes, every file the install record lists, whatever it now holds, without a copy; a mod that
   replaces a game's file is lost. The install record keeps paths and sizes only. Games added by
-  hand already delete a file only while it is as unpacked (`added::remove`). Where it is paid is
-  the owner's decision, before Stage 10's mods at the latest
+  hand already delete a file only while it is as unpacked (`added::remove`). Paid by
+  [M5.3](PLAN.md#m53--game-files-the-person-changed)
   ([audit](audits/2026-11-17-architecture.md)).
 - **A cloud file sent again with the same content is downloaded again**: a listed hash that changed
   reads as a change, even when the bytes are the local file's, which is then backed up and
   written again at each sync (GOG Galaxy beside Slatty may cause it). The fake cloud hashes raw
-  content, as GOG's does not ([audit](audits/2026-11-17-architecture.md)).
+  content, as GOG's does not. Paid by
+  [M5.1](PLAN.md#m51--a-cloud-file-sent-again-with-the-same-content)
+  ([audit](audits/2026-11-17-architecture.md)).
 - **Errors carry English prose**: `Error::Refused`, `Unsupported` and `NotFound` hold a sentence
   made in the core (327 of them), shown as they are; French at Stage 5 and the agents' actions
-  need errors as data ([audit](audits/2026-11-17-architecture.md)).
+  need errors as data. Paid at Stage 5's start
+  ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)).
 - **Stored files have no format version**: install records, games added by hand and emulated, and
   Epic's files are JSON an older build reads and may rewrite without the fields it does not know;
-  the database is not copied before a migration; going back to an older version is not documented
+  the database is not copied before a migration; going back to an older version is not documented.
+  Decided in [M5.2](PLAN.md#m52--the-compatibility-of-stored-formats)
   ([audit](audits/2026-11-17-architecture.md)).
 - **Saves' limits**: backups of saves are never deleted, so they grow without bound; a save is
   held whole in memory, up to 4 GiB, more than the lowest tier has; a cloud sync cannot be

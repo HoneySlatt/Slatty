@@ -13,6 +13,10 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
   Windows from the command line ([M3.3](#m33--play-a-gog-game)), checked by the owner on Windows 11
   with one failure open. What Slatty depends on Linux for, and the port's open questions, are in
   [windows-port.md](windows-port.md).
+- **During the pause, now** ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md),
+  the owner's choice of 2026-12-13): [M5.1](#m51--a-cloud-file-sent-again-with-the-same-content)
+  to [M5.4](#m54--a-watch-for-new-versions), two problems of data in 0.2.0, the compatibility of
+  stored formats and a watch for new versions. M5.1 is next.
 - **Paused** ([ADR-0025](adr/0025-paused-after-m3-3-until-slime-ui.md)) until uwui's plan opens
   Slatty's port, whole, in uwui's first stage ([ADR-0030](adr/0030-ported-second-onto-uwui.md),
   [ADR-0034](adr/0034-what-slatty-is-to-become.md)); until then Iced receives bug fixes only. What
@@ -31,7 +35,10 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 - **At the resumption**: Stage 5, the interface on uwui, released as 0.3 once its exit holds. Its
   first milestone, under Iced, moves the rules of `slatty-app`'s `update` into pure models with
   their tests, and the queue, the jobs' states and automatic updates into the core
-  ([ADR-0038](adr/0038-long-operations-owned-by-the-core.md)); then the views on uwui, in signals
+  ([ADR-0038](adr/0038-long-operations-owned-by-the-core.md)), with the foundations of
+  [ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md): errors as data, the store
+  routing in the core, the state's tests out of the Iced crate, the toolchain reviewed and chrono
+  replaced; then the views on uwui, in signals
   over them, with French and accessibility at level AA. Read first [the known debt](#known-debt)
   and the open decisions of [ROADMAP.md](ROADMAP.md#open).
 - **A fix during the pause, 2026-12-12**: on the owner's Steam Deck, Game Mode could not unlock
@@ -39,9 +46,7 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
   **Sign-in without the keyring** ([ADR-0040](adr/0040-secrets-in-files-when-chosen.md)); checked
   against a throwaway gnome-keyring locked with no prompter, not yet in a real Game Mode session.
 - **The audit of 2026-11-17** ([audits/2026-11-17-architecture.md](audits/2026-11-17-architecture.md))
-  found what to do before and during the port, two items proposed as exceptions to the pause (game
-  files the person changed, a cloud file sent again with the same content); each waits for the
-  owner's choice.
+  found what to do before and during the port; ADR-0041 places its findings.
 - **Then** Stage 6, the Steam Deck (0.4); Stage 8, saves everywhere (0.5); the rest of Stage 3,
   Windows (0.6), M3.3's open checks first; then Stages 4, 10, 9 and 11
   ([ROADMAP.md](ROADMAP.md#4-stages)).
@@ -54,11 +59,50 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 | [M3.2](history.md#m32--everything-builds-for-windows) | Every crate builds for Windows, and the core's tests pass under Wine | Done 2026-11-05 |
 | [M3.3](#m33--play-a-gog-game) | A person plays a GOG game on Windows from the command line | Checked on Windows; one failure open |
 | [M5.0](history.md#m50--iceds-figures-measured-again) | Iced's figures measured again by a command, the reference for uwui's port | Done 2026-11-05 |
+| [M5.1](#m51--a-cloud-file-sent-again-with-the-same-content) | A cloud file sent again with the same content is not downloaded again | Next |
+| [M5.2](#m52--the-compatibility-of-stored-formats) | How stored formats evolve, decided | After M5.1 |
+| [M5.3](#m53--game-files-the-person-changed) | Repair, updates and uninstall keep the files the person changed | After M5.2 |
+| [M5.4](#m54--a-watch-for-new-versions) | Slatty is told of new versions of Rust, its crates and its flake's inputs | After M5.3 |
 | [M3.4](#m34--epic-and-steam) | A person plays Epic's and Steam's games on Windows | After Stages 5, 6 and 8 |
 | [M3.5](#m35--games-added-by-hand) | A person adds a game from no store on Windows | After Stages 5, 6 and 8 |
 | [M3.6](#m36--achievements) | Achievements through Comet on Windows | After Stages 5, 6 and 8 |
 | [M3.7](#m37--packaging) | A zip a person can download and run | After Stages 5, 6 and 8 |
 | [M3.8](#m38--real-checks) | Checked by a person on Windows 10 and 11, and documented | After Stages 5, 6 and 8 |
+
+## During the pause
+
+Four milestones before Stage 5, none touching the interface
+([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)). Each one whose behaviour a person
+sees puts its choices to the owner first.
+
+### M5.1 — A cloud file sent again with the same content
+
+- **Goal.** A cloud file whose listed hash changed while its content is the local file's is
+  recorded as in sync: no backup, no rewrite ([debt](debt.md)).
+- **Done when.** A test that fails today passes: the fake cloud lists a hash of the stored, gzipped
+  bytes, as GOG does, and a file sent again with the same content changes nothing locally.
+- **Then.** Whether this explains M3.3's open failure, read from the backups kept in the virtual
+  machine by the owner.
+
+### M5.2 — The compatibility of stored formats
+
+- **Goal.** An ADR, without code: how each stored file says its format, what an older build does
+  with a newer file, the database copied before a migration, and how a person goes back to an
+  older version ([debt](debt.md)).
+- **Done when.** The owner decided, and the ADR is written.
+
+### M5.3 — Game files the person changed
+
+- **Goal.** Repair, updates and uninstall no longer lose a file the person changed, such as a
+  mod's ([debt](debt.md)); the formats touched follow M5.2.
+- **Done when.** A test for each of the three operations fails before and passes after; the owner
+  chose what happens to a changed file.
+
+### M5.4 — A watch for new versions
+
+- **Goal.** Slatty is told of new releases of Rust, of its crates and of its flake's inputs; the
+  watch changes nothing by itself.
+- **Done when.** The owner chose the tool, and it reported once, in CI or on a schedule.
 
 ## Stage 3 — Windows
 
@@ -143,6 +187,9 @@ What is known to fall short, and where each item is to be paid, is in
 Not planned work: each says what it is and what it would gain. The owner decides which become
 milestones.
 
+- **GOG's services checked against the real ones**, on a schedule, read-only: a change of GOG's
+  (a new GOG Galaxy is announced for 2027) found before a person meets it. It needs a GOG account
+  where the check runs ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)).
 - **A Windows runner in CI** for the core's tests, beside Wine: Wine let through no false failure
   but is not Windows (NTFS's file index, POSIX renames, junctions behave as Windows does only
   there).

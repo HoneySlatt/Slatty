@@ -5,9 +5,10 @@
   [0025](0025-paused-after-m3-3-until-slime-ui.md) (the pause lasts until Slatty's turn in
   SlimeEngine's Stage 6d; 0.3 is released once Stage 5's exit holds); amended by
   [0034](0034-what-slatty-is-to-become.md) (ported whole in uwui's first stage; Stage 5's open
-  decisions taken; the market's bar in its exit) and
+  decisions taken; the market's bar in its exit),
   [0036](0036-slattys-bar-against-the-market.md) (build times measured during the pause; macOS an
-  open decision)
+  open decision) and [0041](0041-data-fixes-and-a-watch-during-the-pause.md) (four milestones
+  during the pause; the foundations first at Stage 5)
 - Date: 2026-11-05
 
 ## Context

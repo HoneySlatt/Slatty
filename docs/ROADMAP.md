@@ -207,6 +207,7 @@ Each is decided by an ADR at the stage where it becomes necessary, not earlier.
 
 | Topic | Candidates | Decide at |
 |---|---|---|
+| How stored formats evolve: a version in each file, what an older build does with a newer one, going back | — | M5.2, during the pause ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)) |
 | Windows toolchain | MinGW (now), Microsoft's MSVC | Stage 3, if the MinGW build shows a problem MSVC has not |
 | What GOG Galaxy on Linux changes in the order of stages | A short review once its beta opens | When its beta opens |
 | Where each part of `slatty-app` goes, but the long operations, which go to the core ([ADR-0038](adr/0038-long-operations-owned-by-the-core.md)) | Pure models, signals | Stage 5's start |
@@ -241,8 +242,10 @@ pause; Stages 5, 6 and 8; the rest of Stage 3; Stages 4, 10, 9 and 11
 The pause lasts until Slatty's turn in uwui's first stage
 ([ADR-0030](adr/0030-ported-second-onto-uwui.md),
 [SlimeEngine's ADR-0206](https://github.com/HoneySlatt/SlimeEngine/blob/main/docs/adr/0206-slatty-ported-again-the-daw-later.md)).
-Only M3.3's check on Windows and M5.0, Iced's figures measured again, ran meanwhile
-([ADR-0031](adr/0031-iceds-figures-measured-again-during-the-pause.md)).
+Only M3.3's check on Windows, M5.0, Iced's figures measured again
+([ADR-0031](adr/0031-iceds-figures-measured-again-during-the-pause.md)), and M5.1 to M5.4, two
+problems of data, the compatibility of stored formats and a watch for new versions
+([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)), run meanwhile.
 
 ### Stage 1 — GOG on Linux → 0.1.0 (done, 2026-10-21)
 
@@ -311,7 +314,11 @@ the API to be declared stable; Windows' first release is Stage 3's, 0.6.
 
 - First, under Iced: the rules of `slatty-app`'s `update` moved into pure models, free of any
   framework, with their tests, and the queue, the jobs' states and automatic updates into the core
-  ([ADR-0038](adr/0038-long-operations-owned-by-the-core.md)); Iced's figures measured unchanged.
+  ([ADR-0038](adr/0038-long-operations-owned-by-the-core.md)); errors as data the front ends put
+  into words, the store routing in the core, the state's tests out of the Iced crate, the Rust
+  toolchain reviewed and chrono replaced
+  ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)); Iced's figures measured
+  unchanged.
 - Then every page and the couch mode on uwui, on its desktop host, the interface's state in uwui's
   signals over the pure models; the interface's tests ported. `slatty-core` and the pure models
   never depend on uwui.
