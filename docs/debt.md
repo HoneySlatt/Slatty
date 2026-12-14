@@ -64,12 +64,6 @@ removed when it is paid; the current stage's plan is in [PLAN.md](PLAN.md).
   hand already delete a file only while it is as unpacked (`added::remove`). Paid by
   [M5.3](PLAN.md#m53--game-files-the-person-changed)
   ([audit](audits/2026-11-17-architecture.md)).
-- **A cloud file sent again with the same content is downloaded again**: a listed hash that changed
-  reads as a change, even when the bytes are the local file's, which is then backed up and
-  written again at each sync (GOG Galaxy beside Slatty may cause it). The fake cloud hashes raw
-  content, as GOG's does not. Paid by
-  [M5.1](PLAN.md#m51--a-cloud-file-sent-again-with-the-same-content)
-  ([audit](audits/2026-11-17-architecture.md)).
 - **Errors carry English prose**: `Error::Refused`, `Unsupported` and `NotFound` hold a sentence
   made in the core (327 of them), shown as they are; French at Stage 5 and the agents' actions
   need errors as data. Paid at Stage 5's start
@@ -89,6 +83,11 @@ removed when it is paid; the current stage's plan is in [PLAN.md](PLAN.md).
   Microsoft. Linux's are off ([ADR-0037](adr/0037-core-dumps-kept-off.md)); a crash handler
   other than systemd-coredump is not checked to honour that. With the interface on Windows or the
   crash reports.
+- **A check cannot tell a GOG cloud file sent again**: it compares listed hashes only, so it shows
+  such a file as a conflict when the save changed here, and choosing the cloud's side then brings
+  back the older save, the newer one going to the backups
+  ([cloud-saves.md](cloud-saves.md#known-limits)). Comparing contents in a check costs a download
+  per file; whether to pay it is the owner's decision.
 - **Saves are not proven against cuts**: no bench interrupts a sync at each step, and the tests
   inject a full disk only into installs. GOG's and Epic's clouds take no conditional upload, so two
   devices syncing at once can overwrite each other within a window not yet measured

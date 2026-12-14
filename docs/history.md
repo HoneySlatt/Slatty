@@ -71,6 +71,42 @@ only, none was fixed here. The owner then set video memory's budget (≤ 256 MB)
 measured at the first frame shown, and wake-ups counted voluntary and not
 ([quality bar](ROADMAP.md#quality-bar)).
 
+Four more were placed during the pause on 2026-12-13
+([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)):
+
+### M5.1 — A cloud file sent again with the same content
+
+**Goal.** A cloud file whose listed hash changed while its content is the local file's is recorded
+as in sync: no backup, no rewrite (finding 2 of the
+[audit of 2026-11-17](audits/2026-11-17-architecture.md)).
+
+**Cause.** GOG lists a hash of the bytes it stores, which arrive gzip-compressed, not of the
+content: the same save sent again (by GOG Galaxy beside Slatty, another computer, or Slatty) can
+be listed with another hash. Slatty took any new hash for a new content. The tests' fake cloud
+hashed the raw content, so none saw it.
+
+**Delivered.** The fake cloud (`cloud::transport::memory`) stores gzip and lists its MD5, every
+write with a header of its own, so the same content written twice is listed with two hashes. A
+cloud file whose hash changed is compared by content
+([cloud-saves.md](cloud-saves.md#how-a-change-is-detected)): the local file's content is recorded
+as in sync, with no backup and no rewrite. The same defect was found in three more places, and the
+owner chose to fix them too: the last sync's content, while the local file changed, is uploaded,
+not a conflict; the same while the local file was deleted is a deletion waiting for permission;
+an upload that finds the cloud changed meanwhile to the very content it sends is in sync, not
+refused. A side the person chose is kept. Thirteen tests: four failed before the fix; the closing
+review added the rest, each killing a change to the new code that the first ones let pass. Epic's
+listed hash is the SHA-1 of the content, so the cause cannot arise there; the shared code applies
+to it, tested through GOG's fake only. The check that downloads nothing still shows a file sent
+again as a conflict ([limits](cloud-saves.md#known-limits)).
+
+**Not verified.** Against GOG's real cloud: no sync ran on the owner's account, and the program
+was not run, as a sync needs GOG's real cloud; the change is in the core alone, under its tests. Whether GOG lists
+two hashes for the same content sent twice by Slatty itself, whose gzip is the same each time.
+Whether this caused [M3.3](PLAN.md#m33--play-a-gog-game)'s open failure: the owner reads it from
+the backups kept in the virtual machine.
+
+**Where it stands.** Done 2026-12-14.
+
 ## Stage 3 — Windows, so far
 
 The milestones of Windows' port done under Stage 3

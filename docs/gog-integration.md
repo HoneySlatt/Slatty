@@ -132,6 +132,7 @@ there but cannot be read stop the download before its bytes; Resume reads them a
 |---|---|---|---|
 | Save locations | `GET https://remote-config.gog.com/components/galaxy_client/clients/{client_id}?component_version=2.0.45` | Heroic | Verified |
 | List | `GET https://cloudstorage.gog.com/v1/{user_id}/{client_id}` (JSON: `name`, `hash`, `last_modified`) | heroic-gogdl | Verified |
+| What `hash` is of | The MD5 of the stored bytes, which uploads send gzip-compressed, so a content sent again may be listed with another hash | Inferred: uploads send that MD5 as their `Etag` (heroic-gogdl); the listing has the shape of OpenStack Swift's, whose `hash` is the stored object's MD5 | Not verified |
 | Download | `GET …/{location}/{path}` | heroic-gogdl | Verified (content arrives decompressed) |
 | Upload | `PUT …/{location}/{path}`, gzip body, `Etag`, `X-Object-Meta-LocalLastModified` | heroic-gogdl | Verified |
 | Delete | `DELETE …/{location}/{path}` | heroic-gogdl | Implemented |
@@ -167,4 +168,6 @@ While it runs, Comet itself also talks to GOG for the account: `auth.gog.com`, `
   window described in [cloud-saves.md](cloud-saves.md).
 - Whether the Galaxy user agent is required by cloud storage.
 - The meaning of the cloud hash `aadd86936a80ee8a369579c3926f1b3c`.
+- What the cloud listing's `hash` is of, and whether the same content sent twice is listed with two
+  hashes (Slatty's gzip is the same each time; GOG Galaxy's is not known).
 - Whether a session with Comet shows the account online, or playing, to GOG friends.

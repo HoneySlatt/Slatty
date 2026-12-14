@@ -5,7 +5,7 @@ use super::plan::{ConflictKind, Warning};
 #[cfg(unix)]
 use super::sync::folder_identity;
 use super::sync::{Prefer, SyncOptions, SyncReport, SyncTarget, sync};
-use super::transport::memory::MemoryCloud;
+use super::transport::memory::{MemoryCloud, stored};
 use super::transport::{CloudTransport, IGNORED_REMOTE_HASH, RemoteEntry};
 use crate::db::Db;
 use crate::paths::Dirs;
@@ -216,6 +216,323 @@ async fn remote_change_is_downloaded_with_a_backup() {
     assert_eq!(r.downloaded, vec!["a.sav"]);
     assert_eq!(env.read("a.sav").as_deref(), Some("other machine"));
     assert_eq!(env.backups(), vec!["saves/local/a.sav=mine"]);
+}
+
+/// The modification time a save is given, then checked, to tell whether a sync wrote it again.
+const LONG_AGO: std::time::Duration = std::time::Duration::from_secs(1_000_000_000);
+
+fn touch_long_ago(path: &Path) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + LONG_AGO).unwrap();
+}
+
+fn modified(path: &Path) -> std::time::SystemTime {
+    std::fs::metadata(path).unwrap().modified().unwrap()
+}
+
+/// GOG lists a hash of the gzip it stores, not of the content: a save sent again with the same
+/// content (by GOG Galaxy, or another computer) is listed with another hash. It is in sync.
+#[tokio::test]
+async fn a_cloud_file_sent_again_with_the_same_content_changes_nothing_locally() {
+    let env = Env::new("sent-again");
+    env.write("a.sav", "[FAKE] progress");
+    env.sync(SyncOptions::default()).await;
+    let save = env.root().join("a.sav");
+    touch_long_ago(&save);
+    env.put_remote("a.sav", "[FAKE] progress");
+    let r = env.sync(SyncOptions::default()).await;
+    assert!(r.is_clean(), "{r:?}");
+    assert!(r.downloaded.is_empty(), "{r:?}");
+    assert_eq!(r.adopted, ["a.sav"]);
+    assert!(env.backups().is_empty(), "{:?}", env.backups());
+    assert_eq!(modified(&save), std::time::UNIX_EPOCH + LONG_AGO);
+    let downloads = env.cloud.downloads.load(Ordering::SeqCst);
+    let again = env.sync(SyncOptions::default()).await;
+    assert!(again.plan.is_noop(), "the new hash is recorded: {again:?}");
+    assert_eq!(env.cloud.downloads.load(Ordering::SeqCst), downloads);
+}
+
+/// GOG Galaxy beside Slatty sends the save the game just wrote while Slatty's sync after the
+/// session is about to send it too: no refusal, as the cloud already holds that content.
+#[tokio::test]
+async fn an_upload_finding_its_content_already_sent_is_in_sync() {
+    let env = Env::new("sent-meanwhile");
+    env.write("a.sav", "[FAKE] before the session");
+    env.sync(SyncOptions::default()).await;
+    env.write("a.sav", "[FAKE] after the session");
+    env.cloud.after_list(env.cloud.list_count() + 1, |files| {
+        files.insert("saves/a.sav".into(), stored(b"[FAKE] after the session"));
+    });
+    let r = env.sync(SyncOptions::default()).await;
+    assert!(r.is_clean(), "{r:?}");
+    assert_eq!(r.adopted, ["a.sav"]);
+    assert_eq!(
+        env.cloud.uploads.load(Ordering::SeqCst),
+        1,
+        "the first sync's only"
+    );
+    assert!(env.sync(SyncOptions::default()).await.plan.is_noop());
+}
+
+/// A save changed here while the cloud's was sent again as it was at the last sync: the cloud
+/// did not change, so the save is uploaded, not a conflict.
+#[tokio::test]
+async fn a_local_change_over_a_cloud_file_sent_again_is_uploaded() {
+    let env = Env::new("changed-over-sent-again");
+    env.write("a.sav", "[FAKE] level 1");
+    env.sync(SyncOptions::default()).await;
+    env.write("a.sav", "[FAKE] level 2");
+    env.put_remote("a.sav", "[FAKE] level 1");
+    let r = env.sync(SyncOptions::default()).await;
+    assert!(r.is_clean(), "{r:?}");
+    assert_eq!(r.uploaded, ["a.sav"]);
+    assert_eq!(env.remote("a.sav").as_deref(), Some("[FAKE] level 2"));
+    assert_eq!(env.backups(), ["saves/remote/a.sav=[FAKE] level 1"]);
+    assert!(env.sync(SyncOptions::default()).await.plan.is_noop());
+}
+
+/// A check compares no content, so it shows such a file as a conflict: the side the person then
+/// chooses is kept, as for any conflict.
+#[tokio::test]
+async fn a_side_chosen_over_a_cloud_file_sent_again_is_kept() {
+    let env = Env::new("chosen-over-sent-again");
+    env.write("a.sav", "[FAKE] level 1");
+    env.sync(SyncOptions::default()).await;
+    env.write("a.sav", "[FAKE] level 2");
+    env.put_remote("a.sav", "[FAKE] level 1");
+    let r = env
+        .sync(SyncOptions {
+            prefer: Some(Prefer::Remote),
+            ..Default::default()
+        })
+        .await;
+    assert_eq!(r.downloaded, ["a.sav"]);
+    assert_eq!(env.read("a.sav").as_deref(), Some("[FAKE] level 1"));
+    assert_eq!(env.backups(), ["saves/local/a.sav=[FAKE] level 2"]);
+}
+
+/// A save deleted here while the cloud's was sent again as it was at the last sync: a deletion
+/// waiting for permission, as for a cloud file that did not change, not a conflict.
+#[tokio::test]
+async fn a_local_deletion_over_a_cloud_file_sent_again_waits_for_permission() {
+    let env = Env::new("deleted-over-sent-again");
+    env.write("a.sav", "[FAKE] old run");
+    env.write("b.sav", "[FAKE] kept");
+    env.sync(SyncOptions::default()).await;
+    std::fs::remove_file(env.root().join("a.sav")).unwrap();
+    env.put_remote("a.sav", "[FAKE] old run");
+    let r = env.sync(SyncOptions::default()).await;
+    assert!(r.is_clean(), "{r:?}");
+    assert_eq!(r.pending_deletions, ["a.sav"]);
+    let r = env.sync(ALLOW_DELETIONS).await;
+    assert_eq!(r.deleted_remote, ["a.sav"]);
+    assert_eq!(env.remote("a.sav"), None);
+    assert_eq!(env.backups(), ["saves/remote/a.sav=[FAKE] old run"]);
+}
+
+/// Uploads fail; everything else goes to the memory cloud.
+struct NoUploads<'a>(&'a MemoryCloud);
+
+impl CloudTransport for NoUploads<'_> {
+    async fn list(&self) -> crate::Result<Vec<RemoteEntry>> {
+        self.0.list().await
+    }
+    async fn download(&self, name: &str) -> crate::Result<Vec<u8>> {
+        self.0.download(name).await
+    }
+    async fn upload(
+        &self,
+        _: &str,
+        _: &[u8],
+        _: chrono::DateTime<chrono::Utc>,
+    ) -> crate::Result<()> {
+        Err(crate::Error::Http {
+            context: "[FAKE] upload refused",
+            status: 503,
+        })
+    }
+    async fn delete(&self, name: &str) -> crate::Result<()> {
+        self.0.delete(name).await
+    }
+}
+
+/// Keeping the local side of a local deletion over a cloud file sent again deletes the cloud copy
+/// without --allow-deletions, as for any such conflict (the guard `prefer.is_none()`).
+#[tokio::test]
+async fn prefer_local_over_a_sent_again_deletion_deletes_the_cloud_copy() {
+    let env = Env::new("prefer-local-sent-again");
+    env.write("a.sav", "[FAKE] old run");
+    env.write("b.sav", "[FAKE] kept");
+    env.sync(SyncOptions::default()).await;
+    std::fs::remove_file(env.root().join("a.sav")).unwrap();
+    env.put_remote("a.sav", "[FAKE] old run");
+    let r = env
+        .sync(SyncOptions {
+            prefer: Some(Prefer::Local),
+            ..Default::default()
+        })
+        .await;
+    assert!(r.is_clean(), "{r:?}");
+    assert!(r.pending_deletions.is_empty(), "{r:?}");
+    assert_eq!(r.deleted_remote, ["a.sav"], "{r:?}");
+    assert_eq!(env.remote("a.sav"), None);
+}
+
+/// Keeping the cloud side of a local deletion over a cloud file sent again brings the save back.
+#[tokio::test]
+async fn prefer_remote_over_a_sent_again_deletion_restores_the_save() {
+    let env = Env::new("prefer-remote-sent-again");
+    env.write("a.sav", "[FAKE] old run");
+    env.write("b.sav", "[FAKE] kept");
+    env.sync(SyncOptions::default()).await;
+    std::fs::remove_file(env.root().join("a.sav")).unwrap();
+    env.put_remote("a.sav", "[FAKE] old run");
+    let r = env
+        .sync(SyncOptions {
+            prefer: Some(Prefer::Remote),
+            ..Default::default()
+        })
+        .await;
+    assert!(r.is_clean(), "{r:?}");
+    assert_eq!(r.downloaded, ["a.sav"], "{r:?}");
+    assert_eq!(env.read("a.sav").as_deref(), Some("[FAKE] old run"));
+}
+
+/// The new hash recorded before an upload that fails: the next sync uploads, no conflict.
+#[tokio::test]
+async fn a_failed_upload_over_a_cloud_file_sent_again_is_uploaded_next_time() {
+    let env = Env::new("upload-fails-sent-again");
+    env.write("a.sav", "[FAKE] level 1");
+    env.sync(SyncOptions::default()).await;
+    env.write("a.sav", "[FAKE] level 2");
+    env.put_remote("a.sav", "[FAKE] level 1");
+    let root = env.root();
+    let target = SyncTarget {
+        db: &env.db,
+        dirs: &env.dirs,
+        user_id: "u",
+        game_id: "g",
+        location: "saves",
+        root: &root,
+        keep: None,
+    };
+    let r = sync(&NoUploads(&env.cloud), &target, SyncOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(r.errors.len(), 1, "{r:?}");
+    assert!(r.uploaded.is_empty() && r.conflicts.is_empty(), "{r:?}");
+    assert_eq!(env.remote("a.sav").as_deref(), Some("[FAKE] level 1"));
+    let r = env.sync(SyncOptions::default()).await;
+    assert!(r.is_clean(), "{r:?}");
+    assert_eq!(
+        r.plan.files["a.sav"],
+        super::plan::Action::Upload,
+        "the new hash was recorded"
+    );
+    assert_eq!(r.uploaded, ["a.sav"]);
+    assert_eq!(env.remote("a.sav").as_deref(), Some("[FAKE] level 2"));
+}
+
+/// A download that fails while a local deletion is compared: an error, nothing deleted, and the
+/// next sync decides.
+#[tokio::test]
+async fn a_failed_download_over_a_local_deletion_changes_nothing() {
+    let env = Env::new("deletion-download-fails");
+    env.write("a.sav", "[FAKE] old run");
+    env.write("b.sav", "[FAKE] kept");
+    env.sync(SyncOptions::default()).await;
+    std::fs::remove_file(env.root().join("a.sav")).unwrap();
+    env.put_remote("a.sav", "[FAKE] old run");
+    env.cloud.fail_downloads.store(true, Ordering::SeqCst);
+    let r = env.sync(ALLOW_DELETIONS).await;
+    assert!(r.conflicts.is_empty(), "{r:?}");
+    assert_eq!(r.errors.len(), 1, "{r:?}");
+    assert!(r.deleted_remote.is_empty(), "{r:?}");
+    assert_eq!(env.remote("a.sav").as_deref(), Some("[FAKE] old run"));
+    env.cloud.fail_downloads.store(false, Ordering::SeqCst);
+    let r = env.sync(SyncOptions::default()).await;
+    assert_eq!(r.pending_deletions, ["a.sav"], "{r:?}");
+}
+
+/// The game writes the save while the sync runs, over a cloud file sent again: the save is left
+/// alone (adopted as scanned), and the next sync uploads it.
+#[tokio::test]
+async fn a_save_written_during_a_sync_over_a_cloud_file_sent_again_is_uploaded_next() {
+    let env = Env::new("written-during-sent-again");
+    env.write("a.sav", "[FAKE] level 1");
+    env.sync(SyncOptions::default()).await;
+    env.put_remote("a.sav", "[FAKE] level 1");
+    let path = env.root().join("a.sav");
+    env.cloud.after_list(env.cloud.list_count() + 1, move |_| {
+        std::fs::write(path, "[FAKE] level 2").unwrap();
+    });
+    let r = env.sync(SyncOptions::default()).await;
+    assert_eq!(r.adopted, ["a.sav"], "{r:?}");
+    assert_eq!(env.read("a.sav").as_deref(), Some("[FAKE] level 2"));
+    assert!(env.backups().is_empty(), "{:?}", env.backups());
+    let r = env.sync(SyncOptions::default()).await;
+    assert!(r.is_clean(), "{r:?}");
+    assert_eq!(r.uploaded, ["a.sav"]);
+    assert_eq!(env.remote("a.sav").as_deref(), Some("[FAKE] level 2"));
+}
+
+/// The new hash of a cloud file sent again over a local deletion is recorded: the next sync plans
+/// a plain deletion and downloads nothing.
+#[tokio::test]
+async fn the_new_hash_over_a_local_deletion_is_recorded() {
+    let env = Env::new("deletion-records");
+    env.write("a.sav", "[FAKE] old run");
+    env.write("b.sav", "[FAKE] kept");
+    env.sync(SyncOptions::default()).await;
+    std::fs::remove_file(env.root().join("a.sav")).unwrap();
+    env.put_remote("a.sav", "[FAKE] old run");
+    env.sync(SyncOptions::default()).await;
+    let downloads = env.cloud.downloads.load(Ordering::SeqCst);
+    let r = env.sync(SyncOptions::default()).await;
+    assert_eq!(r.plan.files["a.sav"], super::plan::Action::DeleteRemote);
+    assert_eq!(env.cloud.downloads.load(Ordering::SeqCst), downloads);
+}
+
+/// A new save uploaded by the sync while GOG Galaxy sends the same content first: in sync.
+#[tokio::test]
+async fn a_new_save_already_sent_meanwhile_is_in_sync() {
+    let env = Env::new("new-sent-meanwhile");
+    env.write("b.sav", "[FAKE] other");
+    env.sync(SyncOptions::default()).await;
+    env.write("a.sav", "[FAKE] new slot");
+    env.cloud.after_list(env.cloud.list_count() + 1, |files| {
+        files.insert("saves/a.sav".into(), stored(b"[FAKE] new slot"));
+    });
+    let r = env.sync(SyncOptions::default()).await;
+    assert!(r.is_clean(), "{r:?}");
+    assert_eq!(r.adopted, ["a.sav"], "{r:?}");
+    assert!(env.sync(SyncOptions::default()).await.plan.is_noop());
+}
+
+/// The download that would tell an upload's content was sent meanwhile fails: an error, nothing
+/// uploaded over the cloud's file, and the next sync decides.
+#[tokio::test]
+async fn a_failed_download_of_a_file_sent_meanwhile_uploads_nothing() {
+    let env = Env::new("sent-meanwhile-download-fails");
+    env.write("a.sav", "[FAKE] before the session");
+    env.sync(SyncOptions::default()).await;
+    env.write("a.sav", "[FAKE] after the session");
+    env.cloud.after_list(env.cloud.list_count() + 1, |files| {
+        files.insert("saves/a.sav".into(), stored(b"[FAKE] after the session"));
+    });
+    env.cloud.fail_downloads.store(true, Ordering::SeqCst);
+    let r = env.sync(SyncOptions::default()).await;
+    assert_eq!(r.errors.len(), 1, "{r:?}");
+    assert!(r.uploaded.is_empty() && r.adopted.is_empty(), "{r:?}");
+    assert_eq!(
+        env.cloud.uploads.load(Ordering::SeqCst),
+        1,
+        "the first sync's only"
+    );
+    env.cloud.fail_downloads.store(false, Ordering::SeqCst);
+    let r = env.sync(SyncOptions::default()).await;
+    assert!(r.is_clean(), "{r:?}");
+    assert_eq!(r.adopted, ["a.sav"]);
 }
 
 fn make_read_only(path: &Path) {
@@ -444,7 +761,7 @@ async fn upload_is_refused_when_cloud_changes_mid_sync() {
     env.sync(SyncOptions::default()).await;
     env.write("a.sav", "local edit");
     env.cloud.after_list(env.cloud.list_count() + 1, |files| {
-        files.insert("saves/a.sav".into(), b"sneaky remote edit".to_vec());
+        files.insert("saves/a.sav".into(), stored(b"sneaky remote edit"));
     });
     let r = env.sync(SyncOptions::default()).await;
     assert_eq!(r.refused.len(), 1);
@@ -462,7 +779,7 @@ async fn residual_window_after_fresh_listing_is_not_detected() {
     env.sync(SyncOptions::default()).await;
     env.write("a.sav", "local edit");
     env.cloud.after_list(env.cloud.list_count() + 2, |files| {
-        files.insert("saves/a.sav".into(), b"too late".to_vec());
+        files.insert("saves/a.sav".into(), stored(b"too late"));
     });
     let r = env.sync(SyncOptions::default()).await;
     assert!(r.refused.is_empty());
@@ -534,7 +851,7 @@ async fn ignored_marker_entries_are_not_downloaded() {
         .files
         .lock()
         .unwrap()
-        .insert("saves/ghost.sav".into(), b"x".to_vec());
+        .insert("saves/ghost.sav".into(), stored(b"x"));
     let listing = env.cloud.files.lock().unwrap().len();
     assert_eq!(listing, 1);
     let r = super::sync::sync(

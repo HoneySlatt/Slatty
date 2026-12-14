@@ -150,14 +150,18 @@ impl CloudTransport for GogCloud {
 pub mod memory {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
     use super::*;
 
+    /// The bytes stored for each name: gzip, as GOG stores what is sent to it.
     type Files = BTreeMap<String, Vec<u8>>;
     type Mutation = Box<dyn FnOnce(&mut Files) + Send>;
 
-    /// In-memory stand-in for GOG cloud storage, with fault injection.
+    /// In-memory stand-in for GOG cloud storage, with fault injection. It lists, as GOG does, a
+    /// hash of the stored gzip rather than of the content, and every write is compressed with a
+    /// header of its own: the same content sent twice is listed with two hashes, the worst case
+    /// of two clients' compressors (GOG Galaxy's and Slatty's) differing.
     #[derive(Default)]
     pub struct MemoryCloud {
         pub files: Mutex<Files>,
@@ -169,20 +173,29 @@ pub mod memory {
         pub downloads: AtomicUsize,
     }
 
-    pub fn hash(data: &[u8]) -> String {
-        fsutil::hex(&Md5::digest(data))
+    /// `data` as a write stores it: gzip whose header carries a stamp no other write has.
+    pub fn stored(data: &[u8]) -> Vec<u8> {
+        static WRITES: AtomicU32 = AtomicU32::new(1);
+        let mut gz = flate2::GzBuilder::new()
+            .mtime(WRITES.fetch_add(1, Ordering::SeqCst))
+            .write(Vec::new(), Compression::fast());
+        gz.write_all(data).unwrap();
+        gz.finish().unwrap()
+    }
+
+    fn content(stored: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(stored), &mut out).unwrap();
+        out
     }
 
     impl MemoryCloud {
         pub fn put(&self, name: &str, data: &[u8]) {
-            self.files
-                .lock()
-                .unwrap()
-                .insert(name.into(), data.to_vec());
+            self.files.lock().unwrap().insert(name.into(), stored(data));
         }
 
         pub fn get(&self, name: &str) -> Option<Vec<u8>> {
-            self.files.lock().unwrap().get(name).cloned()
+            self.files.lock().unwrap().get(name).map(|s| content(s))
         }
 
         pub fn list_count(&self) -> usize {
@@ -215,7 +228,7 @@ pub mod memory {
                 .iter()
                 .map(|(k, v)| RemoteEntry {
                     name: k.clone(),
-                    hash: hash(v),
+                    hash: fsutil::hex(&Md5::digest(v)),
                     last_modified: None,
                 })
                 .collect();

@@ -29,7 +29,20 @@ folder, which are reported.
 Every synchronised file has a history entry for its account, game and location, recorded at the
 last successful sync: the SHA-256 of the local content, and the hash GOG listed for the cloud copy.
 On the next sync, each side is compared with that entry: the local file changed if its SHA-256
-differs, the cloud file changed if its listed hash differs. Modification dates are never used.
+differs, the cloud file changed if its content differs. Modification dates are never used.
+
+The cloud's content is known by the hash it lists, with one more step for GOG. GOG's listed hash is
+of the bytes it stores, which arrive gzip-compressed
+([gog-integration.md](gog-integration.md#cloud-saves)): the same save sent again, by GOG Galaxy,
+another computer or Slatty, can be listed with a new hash. A cloud file listed with a new hash is
+therefore downloaded and its content compared before anything else. If it holds the last sync's
+content, the cloud file did not change, and its new hash is recorded. If it holds the local file's,
+both sides are in sync ("already identical"): nothing is backed up or written. Epic lists the
+SHA-1 of the content itself, which a file sent again keeps.
+
+A check (`cloud status`, the drawer's) downloads nothing and goes by listed hashes alone: it shows
+a file sent again as to download, or as a conflict, until a sync compares it (see
+[Known limits](#known-limits)).
 
 "Deleted" below means a file with history that is gone; "missing", a file without history that is
 not there.
@@ -73,9 +86,13 @@ not there.
   A deletion held for later is checked again the same way. Nothing is written or deleted through a
   symbolic link below the save folder.
 - **Uploads check the cloud again.** Just before uploading, the cloud is listed again; a file that
-  changed meanwhile is not overwritten and becomes a conflict at the next sync.
+  changed meanwhile is not overwritten and becomes a conflict at the next sync, unless it now holds
+  the very content about to be sent (GOG Galaxy sent the same save meanwhile): it is then in sync.
 - **Network failures leave local files untouched**, and history only advances for files actually
-  transferred. An upload the cloud listing could not confirm gets no history; the next sync finds
+  transferred, or found by their content to be in sync. A cloud file found to hold the last
+  sync's content gets its new hash recorded before the upload or deletion that follows: true of
+  the cloud whatever then fails, so the next sync plans the same step without downloading again.
+  An upload the cloud listing could not confirm gets no history; the next sync finds
   the same content on both sides and adopts it.
 - **History is per account.** Another account never inherits it.
 - **One sync per game at a time.** A sync takes the game's lock: it is refused while the game is
@@ -150,6 +167,13 @@ legendary, which Heroic uses, decides from the files' dates instead; the two rea
 same snapshots.
 
 ## Known limits
+
+- **A check cannot tell a file sent again.** It compares listed hashes only, so a GOG file sent
+  again with the same content shows as to download, or as a conflict when the local file changed or
+  was deleted. A sync then compares contents, but a side the person already chose for the
+  conflicts is kept: choosing the cloud's brings back its file as it was at the last sync, the
+  newer local one going to the backups, where a plain sync would have uploaded it. A deletion is
+  also refused when its file is sent again during the sync itself; the next sync decides it.
 
 - **Overwrite window.** GOG's storage API is not known to support conditional uploads. A change
   made by another computer *after* the last check and *before* the upload finishes can be

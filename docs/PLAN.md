@@ -14,9 +14,9 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
   with one failure open. What Slatty depends on Linux for, and the port's open questions, are in
   [windows-port.md](windows-port.md).
 - **During the pause, now** ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md),
-  the owner's choice of 2026-12-13): [M5.1](#m51--a-cloud-file-sent-again-with-the-same-content)
+  the owner's choice of 2026-12-13): [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content)
   to [M5.4](#m54--a-watch-for-new-versions), two problems of data in 0.2.0, the compatibility of
-  stored formats and a watch for new versions. M5.1 is next.
+  stored formats and a watch for new versions. M5.1 is done; M5.2 is next.
 - **Paused** ([ADR-0025](adr/0025-paused-after-m3-3-until-slime-ui.md)) until uwui's plan opens
   Slatty's port, whole, in uwui's first stage ([ADR-0030](adr/0030-ported-second-onto-uwui.md),
   [ADR-0034](adr/0034-what-slatty-is-to-become.md)); until then Iced receives bug fixes only. What
@@ -59,7 +59,7 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 | [M3.2](history.md#m32--everything-builds-for-windows) | Every crate builds for Windows, and the core's tests pass under Wine | Done 2026-11-05 |
 | [M3.3](#m33--play-a-gog-game) | A person plays a GOG game on Windows from the command line | Checked on Windows; one failure open |
 | [M5.0](history.md#m50--iceds-figures-measured-again) | Iced's figures measured again by a command, the reference for uwui's port | Done 2026-11-05 |
-| [M5.1](#m51--a-cloud-file-sent-again-with-the-same-content) | A cloud file sent again with the same content is not downloaded again | Next |
+| [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content) | A cloud file sent again with the same content is not downloaded again | Done 2026-12-14 |
 | [M5.2](#m52--the-compatibility-of-stored-formats) | How stored formats evolve, decided | After M5.1 |
 | [M5.3](#m53--game-files-the-person-changed) | Repair, updates and uninstall keep the files the person changed | After M5.2 |
 | [M5.4](#m54--a-watch-for-new-versions) | Slatty is told of new versions of Rust, its crates and its flake's inputs | After M5.3 |
@@ -74,15 +74,6 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 Four milestones before Stage 5, none touching the interface
 ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)). Each one whose behaviour a person
 sees puts its choices to the owner first.
-
-### M5.1 — A cloud file sent again with the same content
-
-- **Goal.** A cloud file whose listed hash changed while its content is the local file's is
-  recorded as in sync: no backup, no rewrite ([debt](debt.md)).
-- **Done when.** A test that fails today passes: the fake cloud lists a hash of the stored, gzipped
-  bytes, as GOG does, and a file sent again with the same content changes nothing locally.
-- **Then.** Whether this explains M3.3's open failure, read from the backups kept in the virtual
-  machine by the owner.
 
 ### M5.2 — The compatibility of stored formats
 
@@ -132,6 +123,10 @@ every milestone.
 - **Where it stands.** Open: a launch right after `slatty cloud sync` downloaded all 10 of Hollow
   Knight's saves, which that sync had found unchanged. Slatty logs no sync: the backups it made
   then, kept in the virtual machine under `%APPDATA%\slatty\data\backups`, are what can show why.
+  The likely cause, a save GOG Galaxy sent again with the same content
+  ([M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content), fixed since), holds if
+  each file backed up under `local` then is identical to the cloud's copy of that time; the
+  owner compares them (`slatty cloud diff` gives the cloud's copies as they are now).
   Not checked: play time sent (the session lasted under a minute, which is not sent), a session
   across the computer's sleep, and whether [the fixes made since](history.md#m33--play-a-gog-game)
   work on Windows itself. These wait for the window (Stage 5). Comet stays off on Windows (M3.6).

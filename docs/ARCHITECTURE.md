@@ -591,7 +591,8 @@ with the same launch without the measure, or not isolated, as a control.
 ### Cloud sync
 
 See [cloud-saves.md](cloud-saves.md) for the rules. The decision (`cloud::plan`) is a pure
-function. The sync (`cloud::sync`) works against the `CloudTransport` trait: `GogCloud` for real
+function of the hashes. The sync then compares contents where GOG's listed hash changed, which can
+turn a planned download or conflict into a file in sync, an upload or a deletion. The sync (`cloud::sync`) works against the `CloudTransport` trait: `GogCloud` for real
 use, an in-memory transport with fault injection for the tests.
 
 ### Comet

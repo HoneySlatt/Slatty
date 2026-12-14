@@ -87,6 +87,9 @@ struct Run<'a, T> {
     opts: SyncOptions,
     local: LocalScan,
     remote: BTreeMap<String, RemoteRef>,
+    /// What each file held on both sides at the last sync: the cloud's listed hash is of what
+    /// GOG stores, so a content sent again shows a new hash; this content tells it apart.
+    base: BTreeMap<String, BaseEntry>,
     report: SyncReport,
     deferred: Vec<(String, Deferred)>,
     backup_root: PathBuf,
@@ -200,6 +203,7 @@ pub async fn sync<T: CloudTransport>(
         },
         local,
         remote,
+        base,
         deferred: Vec::new(),
         backup_root: target
             .dirs
@@ -255,23 +259,68 @@ impl<T: CloudTransport> Run<'_, T> {
             Action::Conflict(ConflictKind::BothModified) => {
                 self.compare(key, ConflictKind::BothModified).await?
             }
+            // A choice the person made stays theirs, the cloud's file sent again or not.
+            Action::Conflict(ConflictKind::LocalDeletedRemoteModified)
+                if self.opts.prefer.is_none() =>
+            {
+                self.deleted_here_changed_there(key).await?
+            }
             Action::Conflict(kind) => self.resolve(key, kind).await?,
         }
         Ok(())
     }
 
-    /// Adopts a file both sides hold with the same content; else it is a conflict of `kind`.
+    /// Compares a file both sides hold by content. The same content is adopted. A conflict
+    /// between both sides' changes whose cloud side holds the last sync's content (only sent
+    /// again) is an upload, unless the person chose a side. Anything else is a conflict of
+    /// `kind`, settled by the side chosen.
     async fn compare(&mut self, key: &str, kind: ConflictKind) -> Result<()> {
-        let remote = &self.remote[key];
-        let bytes = self.cloud.download(&remote.name).await?;
+        let bytes = self.cloud.download(&self.remote[key].name).await?;
         let sha = fsutil::sha256_hex(&bytes);
-        if sha != self.local.files[key].sha256 {
-            return self.resolve(key, kind).await;
+        if sha == self.local.files[key].sha256 {
+            let hash = self.remote[key].hash.clone();
+            return self.adopt(key, &sha, &hash);
         }
-        let hash = remote.hash.clone();
-        self.record(key, &sha, &hash)?;
+        if kind == ConflictKind::BothModified
+            && self.opts.prefer.is_none()
+            && self.record_if_sent_again(key, &sha)?
+        {
+            self.deferred.push((key.into(), Deferred::Upload));
+            return Ok(());
+        }
+        self.resolve(key, kind).await
+    }
+
+    /// A file deleted here whose cloud copy is listed with a new hash: a deletion waiting for
+    /// permission, as for an unchanged cloud file, when the cloud still holds the last sync's
+    /// content (only sent again); else a conflict.
+    async fn deleted_here_changed_there(&mut self, key: &str) -> Result<()> {
+        let bytes = self.cloud.download(&self.remote[key].name).await?;
+        if self.record_if_sent_again(key, &fsutil::sha256_hex(&bytes))? {
+            let delete = Deferred::DeleteRemote { chosen: false };
+            self.deferred.push((key.into(), delete));
+            return Ok(());
+        }
+        self.resolve(key, ConflictKind::LocalDeletedRemoteModified)
+            .await
+    }
+
+    /// Records the cloud file of `key`, found to hold `sha` as the local one does, as in sync,
+    /// listed with `hash`.
+    fn adopt(&mut self, key: &str, sha: &str, hash: &str) -> Result<()> {
+        self.record(key, sha, hash)?;
         self.report.adopted.push(self.display(key));
         Ok(())
+    }
+
+    /// Records the new hash of the cloud file of `key` when its content, `sha`, is the one of the
+    /// last sync: the cloud did not change, its file was only sent again. Returns whether it is.
+    fn record_if_sent_again(&self, key: &str, sha: &str) -> Result<bool> {
+        if self.base.get(key).is_none_or(|b| b.local_sha256 != sha) {
+            return Ok(false);
+        }
+        self.record(key, sha, &self.remote[key].hash)?;
+        Ok(true)
     }
 
     async fn resolve(&mut self, key: &str, kind: ConflictKind) -> Result<()> {
@@ -310,13 +359,18 @@ impl<T: CloudTransport> Run<'_, T> {
         let RemoteRef { name, hash, .. } = &self.remote[key];
         let (name, hash) = (name.clone(), hash.clone());
         let bytes = self.cloud.download(&name).await?;
+        let sha = fsutil::sha256_hex(&bytes);
+        // The cloud's listed hash changed, not its content: nothing to back up or write.
+        if self.local.files.get(key).is_some_and(|f| f.sha256 == sha) {
+            return self.adopt(key, &sha, &hash);
+        }
         let dest = self.unchanged_local(key)?;
         if dest.exists() {
             self.backup(&dest, "local", key)?;
             replaceable(&dest)?;
         }
         fsutil::write_atomic(&dest, &bytes)?;
-        self.record(key, &fsutil::sha256_hex(&bytes), &hash)?;
+        self.record(key, &sha, &hash)?;
         self.report.downloaded.push(self.display(key));
         Ok(())
     }
@@ -412,10 +466,20 @@ impl<T: CloudTransport> Run<'_, T> {
         for (key, op) in std::mem::take(&mut self.deferred) {
             let planned = self.remote.get(&key).map(|r| &r.hash);
             if fresh.get(&key).map(|r| &r.hash) != planned {
-                self.report.refused.push((
-                    self.display(&key),
-                    "changed in the cloud during the sync".into(),
-                ));
+                // A deletion is still refused when the file was only sent again meanwhile: the
+                // next sync decides it.
+                let result = match (&op, fresh.get(&key)) {
+                    (Deferred::Upload, Some(now)) => self.adopt_if_sent_meanwhile(&key, now).await,
+                    _ => Ok(false),
+                };
+                match result {
+                    Ok(true) => {}
+                    Ok(false) => self.report.refused.push((
+                        self.display(&key),
+                        "changed in the cloud during the sync".into(),
+                    )),
+                    Err(e) => self.report.errors.push((self.display(&key), e.to_string())),
+                }
                 continue;
             }
             let result = match op {
@@ -483,6 +547,19 @@ impl<T: CloudTransport> Run<'_, T> {
             }
         }
         Ok(())
+    }
+
+    /// Adopts the cloud file of `key`, listed with another hash since the sync listed it, when it
+    /// now holds the content about to be uploaded (GOG Galaxy sent it meanwhile). Returns whether
+    /// it did.
+    async fn adopt_if_sent_meanwhile(&mut self, key: &str, now: &RemoteRef) -> Result<bool> {
+        let bytes = self.cloud.download(&now.name).await?;
+        let sha = fsutil::sha256_hex(&bytes);
+        if sha != self.local.files[key].sha256 {
+            return Ok(false);
+        }
+        self.adopt(key, &sha, &now.hash)?;
+        Ok(true)
     }
 
     /// The content's SHA-256, and the hash the cloud should list for it, when known.

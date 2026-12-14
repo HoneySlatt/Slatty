@@ -21,6 +21,12 @@ until 1.0, a minor version may change commands and on-disk formats.
 
 ### Fixed
 
+- A GOG cloud save sent again with the same content, by GOG Galaxy or another computer, is no
+  longer downloaded again over the local save with a backup at each sync: GOG lists it with a new
+  hash, so Slatty now compares the content. For the same reason, a save changed or deleted here
+  whose cloud copy was only sent again is uploaded, or waits for permission to be deleted, rather
+  than being a conflict that stops the launch; and a save GOG Galaxy sends while Slatty sends the
+  same one is in sync, no longer refused.
 - On a Steam Deck, play time, achievements and cloud saves failed in Game Mode, whose keyring
   cannot be unlocked. **Sign-in without the keyring** (Settings → Privacy, off until turned on)
   keeps the GOG and Epic sessions and the API keys in files only you can read instead; turn it on
