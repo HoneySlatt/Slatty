@@ -16,7 +16,13 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 - **During the pause, now** ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md),
   the owner's choice of 2026-12-13): [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content)
   to [M5.4](#m54--a-watch-for-new-versions), two problems of data in 0.2.0, the compatibility of
-  stored formats and a watch for new versions. M5.1 is done; M5.2 is next.
+  stored formats and a watch for new versions. M5.1 is done; Epic's removal comes next, then M5.2.
+- **Epic removed entirely** (the owner's choice of 2026-12-13, over a Cargo feature off by default
+  and over hiding it): its code, tests, settings and documents go; the code stays in Git's history.
+  First, in a session of its own, a design session and an ADR amending
+  [ADR-0034](adr/0034-what-slatty-is-to-become.md) and [ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md),
+  which also decides what becomes of an Epic sign-in and of Epic games already in a person's
+  library (their game folders are never deleted); then its milestone.
 - **Paused** ([ADR-0025](adr/0025-paused-after-m3-3-until-slime-ui.md)) until uwui's plan opens
   Slatty's port, whole, in uwui's first stage ([ADR-0030](adr/0030-ported-second-onto-uwui.md),
   [ADR-0034](adr/0034-what-slatty-is-to-become.md)); until then Iced receives bug fixes only. What
@@ -60,7 +66,7 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 | [M3.3](#m33--play-a-gog-game) | A person plays a GOG game on Windows from the command line | Checked on Windows; one failure open |
 | [M5.0](history.md#m50--iceds-figures-measured-again) | Iced's figures measured again by a command, the reference for uwui's port | Done 2026-11-05 |
 | [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content) | A cloud file sent again with the same content is not downloaded again | Done 2026-12-14 |
-| [M5.2](#m52--the-compatibility-of-stored-formats) | How stored formats evolve, decided | After M5.1 |
+| [M5.2](#m52--the-compatibility-of-stored-formats) | How stored formats evolve, decided | After Epic's removal |
 | [M5.3](#m53--game-files-the-person-changed) | Repair, updates and uninstall keep the files the person changed | After M5.2 |
 | [M5.4](#m54--a-watch-for-new-versions) | Slatty is told of new versions of Rust, its crates and its flake's inputs | After M5.3 |
 | [M3.4](#m34--epic-and-steam) | A person plays Epic's and Steam's games on Windows | After Stages 5, 6 and 8 |
