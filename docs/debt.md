@@ -88,6 +88,11 @@ removed when it is paid; the current stage's plan is in [PLAN.md](PLAN.md).
   back the older save, the newer one going to the backups
   ([cloud-saves.md](cloud-saves.md#known-limits)). Comparing contents in a check costs a download
   per file; whether to pay it is the owner's decision.
+- **Opening the database gives up after 5 seconds of a busy database** (`Db::init`): on
+  2026-12-13, under a load average near 50 (other builds), `processes_opening_a_database_at_once_both_get_it`
+  failed once with "database is locked" in `scripts/check.sh`, and passed alone three times. A
+  person's loaded machine, starting the interface and the command line at once, could meet it.
+  Not investigated: whether to wait longer, or retry, is to be measured first.
 - **Saves are not proven against cuts**: no bench interrupts a sync at each step, and the tests
   inject a full disk only into installs. GOG's and Epic's clouds take no conditional upload, so two
   devices syncing at once can overwrite each other within a window not yet measured
