@@ -9,7 +9,7 @@
 
 ## 1. Vision
 
-Slatty is a native launcher for the games a person owns on GOG, and beside them their Steam and Epic
+Slatty is a native launcher for the games a person owns on GOG, and beside them their Steam
 games, the games they added by hand and their emulated games, in one library. It installs, updates,
 runs, isolates, mods and saves those games so that a person never has to think about Wine, Proton
 or where a save went, and never loses one. It is for the general public, made first for its owner
@@ -117,7 +117,7 @@ in [measurements.md](measurements.md).
 | Command line start-up | `slatty library list` at 10,000 games ≤ 10 ms warm | `hyperfine` | By hand, when the command line changes |
 | Verifying a file | 1 GB in ≤ 0.45 s on four threads | `verifying_a_large_file` | By hand, when verification changes |
 | Bad input | Never a crash on a file or answer from outside (VDF, `appinfo.vdf`, GOG manifests, installers, archives) | Tests of hostile input; `cargo fuzz` from Stage 4 | `scripts/check.sh` (tests); fuzzing by hand and briefly in CI from Stage 4 |
-| Downloading a game (set 2026-11-05, not measured yet) | A GOG or Epic install takes ≥ 90 % of the rate of one plain download from the same server, with at most one core of CPU on average, unpacking and verifying included; at least as fast as the best rival: Heroic on the same build, run in turn; Steam by its share of its own servers' rate | A fake local server at a fixed rate; no account, no real download; the rivals with the owner's consent | By hand, when downloads change |
+| Downloading a game (set 2026-11-05, not measured yet) | A GOG install takes ≥ 90 % of the rate of one plain download from the same server, with at most one core of CPU on average, unpacking and verifying included; at least as fast as the best rival: Heroic on the same build, run in turn; Steam by its share of its own servers' rate | A fake local server at a fixed rate; no account, no real download; the rivals with the owner's consent | By hand, when downloads change |
 | A cloud sync with nothing changed (set 2026-11-05, not measured yet) | Sends nothing, and ends in ≤ 50 ms off the network for 100 saves: it runs before each game | The tests' fake cloud | By hand, when the sync changes |
 
 On uwui, where a line of the screen of reference "Slatty's library" is stricter than a budget
@@ -134,8 +134,8 @@ agrees.
 
 Saves, set 2026-11-08: a bench in CI interrupts every sync and every save written at each step (the
 process killed, power cut through a file-system fault layer, a full disk, the network cut, two
-devices at once) and finds no version lost and no conflict resolved by itself. On GOG's and Epic's
-clouds, which take no conditional upload, the two-device window is measured and kept as debt; the
+devices at once) and finds no version lost and no conflict resolved by itself. On GOG's cloud,
+which takes no conditional upload, the two-device window is measured and kept as debt; the
 person's own storage (Stage 8) allows none. Every mutant of cloud sync, installs and uninstalls is
 killed or explained (`cargo mutants`), weekly and at each audit.
 
@@ -177,7 +177,7 @@ of reference "Slatty's library"; uwui's lead of three times there is measured, a
 is debt ([uwui's quality bar](https://github.com/HoneySlatt/uwui/blob/main/docs/ROADMAP.md#2-quality-bar)).
 
 Agents, set 2026-11-08: from Stage 5, at each stage's end, tester agents drive Slatty end to end
-through uwui's MCP server, on the fake profile and fake GOG and Epic servers, and report what
+through uwui's MCP server, on the fake profile and fake GOG servers, and report what
 blocks, crashes or misses a budget. A person's own agents get read-only actions first, on local data
 alone ([ADR-0036](adr/0036-slattys-bar-against-the-market.md)).
 
@@ -187,7 +187,7 @@ alone ([ADR-0036](adr/0036-slattys-bar-against-the-market.md)).
 
 | Topic | Decision |
 |---|---|
-| Direction | A showcase of uwui, for the general public; GOG, Steam, Epic, games added by hand and emulated; its own GOG engine, never depending on GOG Galaxy; native and optional pieces ([ADR-0034](adr/0034-what-slatty-is-to-become.md)) |
+| Direction | A showcase of uwui, for the general public; GOG, Steam, games added by hand and emulated (Epic removed, [ADR-0042](adr/0042-epic-removed.md)); its own GOG engine, never depending on GOG Galaxy; native and optional pieces ([ADR-0034](adr/0034-what-slatty-is-to-become.md)) |
 | Language | Rust for the whole application; Proton, umu and Comet stay external tools ([ADR-0001](adr/0001-rust-with-proton-umu-and-comet-outside.md)) |
 | Licence | GPL-3.0-or-later; uwui, a dependency, is MIT OR Apache-2.0 ([ADR-0002](adr/0002-gpl-3-0-or-later.md), [ADR-0032](adr/0032-gpl-kept-on-a-permissive-framework.md)) |
 | Storage | SQLite through rusqlite; migrations only appended ([ADR-0003](adr/0003-sqlite-through-rusqlite-behind-a-mutex.md)) |
@@ -219,7 +219,6 @@ Each is decided by an ADR at the stage where it becomes necessary, not earlier.
 | A session of Slatty's own on a living room's computer | gamescope at login | After Stage 6 |
 | The format of the person's storage for saves and play time, and its retention | Files never written over, a log per device | Stage 8 |
 | Ludusavi's manifest | Used as compiled from PCGamingWiki, and how it is stored | Stage 8 |
-| Epic's achievements | Read, if it can be done safely | Stage 8 |
 | How Windows updates Slatty | uwui's crate, Slatty's own | Stage 3, M3.7 |
 | Packages for other distributions | Distribution packages beside the AppImage and Nix | Stage 4 |
 | Where emulated games' metadata comes from | ScreenScraper, IGDB or another, with the person's own key where asked | Stage 4 |
@@ -243,9 +242,10 @@ The pause lasts until Slatty's turn in uwui's first stage
 ([ADR-0030](adr/0030-ported-second-onto-uwui.md),
 [SlimeEngine's ADR-0206](https://github.com/HoneySlatt/SlimeEngine/blob/main/docs/adr/0206-slatty-ported-again-the-daw-later.md)).
 Only M3.3's check on Windows, M5.0, Iced's figures measured again
-([ADR-0031](adr/0031-iceds-figures-measured-again-during-the-pause.md)), and M5.1 to M5.4, two
+([ADR-0031](adr/0031-iceds-figures-measured-again-during-the-pause.md)), M5.1 to M5.4, two
 problems of data, the compatibility of stored formats and a watch for new versions
-([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)), run meanwhile.
+([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)), and M5.5, Epic removed
+([ADR-0042](adr/0042-epic-removed.md)), run meanwhile.
 
 ### Stage 1 — GOG on Linux → 0.1.0 (done, 2026-10-21)
 
@@ -266,20 +266,20 @@ tried on a Steam Deck (Stage 6), nor emulated games played in each emulator
 
 ### Stage 3 — Windows → 0.6
 
-**Goal.** Slatty on Windows 10 and 11: GOG's, Epic's and Steam's games and games added by hand,
+**Goal.** Slatty on Windows 10 and 11: GOG's and Steam's games and games added by hand,
 played directly, with the same safety as on Linux ([ADR-0022](adr/0022-windows-hosts.md)). Up to
 M3.3 from the command line; the rest after Stages 5, 6 and 8, planned again then
 ([ADR-0025](adr/0025-paused-after-m3-3-until-slime-ui.md),
 [ADR-0034](adr/0034-what-slatty-is-to-become.md)).
 
 - Everything builds for Windows; the core's tests pass under Wine.
-- GOG games installed, played, followed and synced on Windows; Epic and Steam; games added by hand;
+- GOG games installed, played, followed and synced on Windows; Steam; games added by hand;
   achievements through Comet.
 - What Stage 8 brought that needs no Linux: the person's storage for saves, play time and
   achievements.
 - A zip with the command line and the licences.
 
-**Exit.** A person installed, played and synced a GOG game, an Epic game and a Steam game on a real
+**Exit.** A person installed, played and synced a GOG game and a Steam game on a real
 Windows 10 or 11, recorded in [compatibility.md](compatibility.md); Linux
 unchanged.
 
@@ -394,7 +394,7 @@ port, through uwui's translation, whose files are the way for others to add a la
 - Save locations from Ludusavi's manifest, once turned on, or chosen by hand.
 - Each game's save history shown, an older version brought back in one gesture.
 - Play time per game, sessions and simple statistics, followed between devices.
-- GOG's, Steam's and, if it can be done safely, Epic's achievements on one page;
+- GOG's and Steam's achievements on one page;
   RetroAchievements for emulated games, once turned on.
 - A game's page with its store's screenshots and videos, and HowLongToBeat's times once turned on.
 - Emulated games checked emulator by emulator.
@@ -412,7 +412,7 @@ of sync tested, interrupted, concurrent and offline.
 - Per game: MangoHud, gamescope, GameMode and a few launch options, with defaults that work.
 - ProtonDB's rating, once turned on, beside a local mark, "runs well here", from the person's own
   sessions.
-- Updates of GOG's and Epic's games automatic by a setting, never during a game.
+- Updates of GOG's games automatic by a setting, never during a game.
 - GOG's offline installers kept on demand in a folder of the person's, and installed from.
 
 **Exit.** Each checked against real games, recorded in [compatibility.md](compatibility.md); the

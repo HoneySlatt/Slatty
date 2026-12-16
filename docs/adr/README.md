@@ -55,3 +55,4 @@ repository, which can be a little after it was taken.
 | [0039](0039-rust-toolchain-review-at-resumption.md) | Rust toolchain review at resumption | Accepted |
 | [0040](0040-secrets-in-files-when-chosen.md) | Secrets in files of their own, when the person chooses it | Accepted; amends 0004 |
 | [0041](0041-data-fixes-and-a-watch-during-the-pause.md) | Data fixes and a watch for new versions during the pause; the foundations first at Stage 5 | Accepted; amends 0025 and 0030 (four milestones during the pause) |
+| [0042](0042-epic-removed.md) | Epic removed from Slatty, and what it left behind cleaned | Accepted; amends 0034 (Epic no longer a store) and 0041 (a fifth milestone during the pause) |

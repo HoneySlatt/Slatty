@@ -16,13 +16,9 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 - **During the pause, now** ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md),
   the owner's choice of 2026-12-13): [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content)
   to [M5.4](#m54--a-watch-for-new-versions), two problems of data in 0.2.0, the compatibility of
-  stored formats and a watch for new versions. M5.1 is done; Epic's removal comes next, then M5.2.
-- **Epic removed entirely** (the owner's choice of 2026-12-13, over a Cargo feature off by default
-  and over hiding it): its code, tests, settings and documents go; the code stays in Git's history.
-  First, in a session of its own, a design session and an ADR amending
-  [ADR-0034](adr/0034-what-slatty-is-to-become.md) and [ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md),
-  which also decides what becomes of an Epic sign-in and of Epic games already in a person's
-  library (their game folders are never deleted); then its milestone.
+  stored formats and a watch for new versions. M5.1 is done; [M5.5](#m55--epic-removed), Epic
+  removed ([ADR-0042](adr/0042-epic-removed.md), the owner's choice of 2026-12-13 and 2026-12-16),
+  comes next, then M5.2.
 - **Paused** ([ADR-0025](adr/0025-paused-after-m3-3-until-slime-ui.md)) until uwui's plan opens
   Slatty's port, whole, in uwui's first stage ([ADR-0030](adr/0030-ported-second-onto-uwui.md),
   [ADR-0034](adr/0034-what-slatty-is-to-become.md)); until then Iced receives bug fixes only. What
@@ -66,10 +62,11 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 | [M3.3](#m33--play-a-gog-game) | A person plays a GOG game on Windows from the command line | Checked on Windows; one failure open |
 | [M5.0](history.md#m50--iceds-figures-measured-again) | Iced's figures measured again by a command, the reference for uwui's port | Done 2026-11-05 |
 | [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content) | A cloud file sent again with the same content is not downloaded again | Done 2026-12-14 |
-| [M5.2](#m52--the-compatibility-of-stored-formats) | How stored formats evolve, decided | After Epic's removal |
+| [M5.5](#m55--epic-removed) | Epic removed, and what it left behind cleaned | Next |
+| [M5.2](#m52--the-compatibility-of-stored-formats) | How stored formats evolve, decided | After M5.5 |
 | [M5.3](#m53--game-files-the-person-changed) | Repair, updates and uninstall keep the files the person changed | After M5.2 |
 | [M5.4](#m54--a-watch-for-new-versions) | Slatty is told of new versions of Rust, its crates and its flake's inputs | After M5.3 |
-| [M3.4](#m34--epic-and-steam) | A person plays Epic's and Steam's games on Windows | After Stages 5, 6 and 8 |
+| [M3.4](#m34--steam) | A person plays Steam's games on Windows | After Stages 5, 6 and 8 |
 | [M3.5](#m35--games-added-by-hand) | A person adds a game from no store on Windows | After Stages 5, 6 and 8 |
 | [M3.6](#m36--achievements) | Achievements through Comet on Windows | After Stages 5, 6 and 8 |
 | [M3.7](#m37--packaging) | A zip a person can download and run | After Stages 5, 6 and 8 |
@@ -79,7 +76,24 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 
 Four milestones before Stage 5, none touching the interface
 ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)). Each one whose behaviour a person
-sees puts its choices to the owner first.
+sees puts its choices to the owner first. M5.5 was added on 2026-12-16
+([ADR-0042](adr/0042-epic-removed.md)) and runs before M5.2.
+
+### M5.5 — Epic removed
+
+- **Goal.** Epic is gone from Slatty, and what it left on a person's computer is cleaned as
+  [ADR-0042](adr/0042-epic-removed.md) decides; no game folder, prefix, backup, play time or game
+  setting is deleted.
+- **Delivers.** `crates/core/src/epic` and every Epic branch removed, in the core, `slatty-app`,
+  the window (its views, Settings section and filter: removal only) and the command line; `epic-`
+  ids still recognised and left out everywhere, automatic updates, resumed installs and setup
+  included; the cleaning in the core, at each start until nothing is left, off the interface's
+  thread, each game's part under its lock; the documents (epic-integration.md removed, Epic's
+  parts of the others), the CHANGELOG saying where Epic's games and saves are.
+- **Done when.** A test for each thing cleaned fails before and passes after, on a profile made as
+  0.2.0 leaves it, with a locked keyring and a game held by its lock among them; a test that
+  nothing never deleted is touched; no `epic` left in the code but the reserved prefix and the
+  cleaning (`rg -i epic crates`), each remaining line explained.
 
 ### M5.2 — The compatibility of stored formats
 
@@ -137,13 +151,13 @@ every milestone.
   across the computer's sleep, and whether [the fixes made since](history.md#m33--play-a-gog-game)
   work on Windows itself. These wait for the window (Stage 5). Comet stays off on Windows (M3.6).
 
-### M3.4 — Epic and Steam
+### M3.4 — Steam
 
-- **Goal.** A person plays Epic's and Steam's games on Windows.
-- **Delivers.** Epic's games launched directly and signed in; Steam found from the registry, its
-  games listed, played, installed and uninstalled through the client, the game running found.
-- **Done when.** The tests pass under Wine, and a person ran both on Windows.
-- **By hand.** Play an Epic game and a Steam game on Windows.
+- **Goal.** A person plays Steam's games on Windows.
+- **Delivers.** Steam found from the registry, its games listed, played, installed and uninstalled
+  through the client, the game running found (Epic removed, [ADR-0042](adr/0042-epic-removed.md)).
+- **Done when.** The tests pass under Wine, and a person ran it on Windows.
+- **By hand.** Play a Steam game on Windows.
 
 ### M3.5 — Games added by hand
 

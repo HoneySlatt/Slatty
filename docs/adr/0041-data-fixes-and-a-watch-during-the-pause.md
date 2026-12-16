@@ -1,7 +1,8 @@
 # 0041. Data fixes and a watch for new versions during the pause; the foundations first at Stage 5
 
 - Status: Accepted; amends [0025](0025-paused-after-m3-3-until-slime-ui.md) and
-  [0030](0030-ported-second-onto-uwui.md) (four milestones run during the pause)
+  [0030](0030-ported-second-onto-uwui.md) (four milestones run during the pause); amended by
+  [0042](0042-epic-removed.md) (a fifth, which removes Epic's interface parts)
 - Date: 2026-12-13
 
 ## Context
