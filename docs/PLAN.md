@@ -33,10 +33,13 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
   given on 2026-11-11; `scripts/compile-times.sh` ([testing.md](testing.md#build-times)) waits
   for a machine at rest, which agents' sessions did not leave, and has not yet run to its end.
   The laptop: its memory runs at 2,400 MT/s, not the module's 3,200; its display, storage and
-  driver are still to read.
+  driver are still to read. The high tier is a new machine since 2026-12-18, not yet measured
+  ([ADR-0043](adr/0043-a-new-machine-for-the-high-tier.md)).
 - **At the resumption**: Stage 5, the interface on uwui, released as 0.3 once its exit holds. Its
-  first milestone, under Iced, moves the rules of `slatty-app`'s `update` into pure models with
-  their tests, and the queue, the jobs' states and automatic updates into the core
+  first milestone measures Iced again on the new high tier
+  ([ADR-0043](adr/0043-a-new-machine-for-the-high-tier.md)), then, under Iced, moves the rules of
+  `slatty-app`'s `update` into pure models with their tests, and the queue, the jobs' states and
+  automatic updates into the core
   ([ADR-0038](adr/0038-long-operations-owned-by-the-core.md)), with the foundations of
   [ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md): errors as data, the store
   routing in the core, the state's tests out of the Iced crate, the toolchain reviewed and chrono

@@ -87,7 +87,7 @@ The lowest is the owner's laptop, the same machine as uwui's and Opium's lowest 
 |---|---|---|---|
 | Lowest | The owner's laptop: AMD Athlon Silver 3050U (2 cores, 2 threads), its Radeon Vega, 4 GB of memory in one channel shared with the GPU, about 3.25 GB left to programs; Linux. Its storage and Vulkan driver are not yet read; the cold start's budget on a hard disk is measured once a hard disk is at hand; Windows on this tier is not measured | Assumed 1920×1080 at 60 Hz, scale 1; read before its figures are set | No; measured and met as Stage 5's exit |
 | Middle | The owner's Steam Deck OLED (Stage 6): Zen 2, 4 cores; RDNA 2; 16 GB; its own storage | 1280×800 at 90 Hz, HDR | No; its budgets are set at Stage 6, the lowest tier's apply until then |
-| High | Ryzen 7 5800X, Radeon RX 6900 XT, NVMe | 3840×2160 at 240 Hz, scale 1.5 | Yes, the budgets below |
+| High | The owner's desktop since 2026-12-18: Ryzen 7 7800X3D (8 cores, 16 threads), Radeon RX 9070 XT (RDNA 4, 16 GB), 32 GB of memory, its speed not yet read; NVMe. The figures before that date come from the former one, a Ryzen 7 5800X with a Radeon RX 6900 XT ([ADR-0043](adr/0043-a-new-machine-for-the-high-tier.md)) | 3840×2160 at 240 Hz, scale 1.5 | Not yet on this machine: Iced is measured again at the resumption |
 
 GPU makers: AMD measured; Intel and NVIDIA not, until one is at hand. On a GPU that shares main
 memory, video memory counts what it borrows from it (GTT) as well as `drm-memory-vram`.

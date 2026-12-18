@@ -2,7 +2,9 @@
 
 - Status: Accepted; amends [0020](0020-gpui-set-aside-for-slime-ui.md) (the bar is Iced's figures
   measured again; the fake profile's generator committed) and
-  [0025](0025-paused-after-m3-3-until-slime-ui.md) (one milestone runs during the pause)
+  [0025](0025-paused-after-m3-3-until-slime-ui.md) (one milestone runs during the pause); amended by
+  [0043](0043-a-new-machine-for-the-high-tier.md) (measured again on the new high tier before the
+  port)
 - Date: 2026-11-05
 
 ## Context

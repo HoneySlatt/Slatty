@@ -7,7 +7,9 @@ the machine, the build, the command, and the figures with their spread. How each
 [testing.md](testing.md#the-application-at-10000-games).
 
 Every figure here was taken with the Iced interface. Those before 2026-11-05 predate the method's
-budgets.
+budgets. Those before 2026-12-18 come from the former high tier, a Ryzen 7 5800X with a Radeon
+RX 6900 XT: they are history, never compared with figures from the present one
+([ADR-0043](adr/0043-a-new-machine-for-the-high-tier.md)).
 
 ## SQLite 3.53.2 against 3.54.1, by `slatty-measure headless` (2026-11-10)
 
