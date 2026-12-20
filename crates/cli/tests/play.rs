@@ -59,6 +59,44 @@ fn request() -> PlayRequest {
 }
 
 #[tokio::test]
+async fn launch_environment_reaches_the_game_literally() {
+    let (root, dirs, db) = fake_native_game(
+        "environment",
+        r#"printf '%s\n' "$FAKE_GLOBAL" "$FAKE_GAME" "$FAKE_OFF" > received"#,
+    );
+    db.set_setting(
+        "launch_env",
+        Some(
+            r#"{"version":1,"variables":[
+        {"name":"FAKE_GLOBAL","value":"all","enabled":true},
+        {"name":"FAKE_GAME","value":"default","enabled":true},
+        {"name":"FAKE_OFF","value":"default","enabled":true}]}"#,
+        ),
+    )
+    .unwrap();
+    db.set_setting(
+        "launch_env:7",
+        Some(
+            r#"{"version":1,"variables":[
+        {"name":"FAKE_GAME","value":"a b=$(touch unexpected)","enabled":true},
+        {"name":"FAKE_OFF","value":"unused","enabled":false}]}"#,
+        ),
+    )
+    .unwrap();
+    let (_stop, rx) = tokio::sync::mpsc::unbounded_channel();
+    let http = slatty_core::http::client().unwrap();
+    play::play(&db, &dirs, &http, request(), |_| {}, rx)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("game/received")).unwrap(),
+        "all\na b=$(touch unexpected)\n\n"
+    );
+    assert!(!root.join("game/unexpected").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn play_reports_the_real_end_of_a_detached_game() {
     let (root, dirs, db) = fake_native_game("detached", "(sleep 1; touch \"$PWD/done\") & exit 0");
     let events = Mutex::new(Vec::new());

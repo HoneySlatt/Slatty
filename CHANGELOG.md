@@ -5,6 +5,11 @@ until 1.0, a minor version may change commands and on-disk formats.
 
 ## Unreleased
 
+### Added
+
+- Set environment variables in **Settings → Advanced** and override them in **Game settings**.
+  The window and `slatty launch` use the same settings. Steam handles its own games.
+
 ### Changed
 
 - A cover of the library answers the pointer smoothly: its title and buttons fade in, its art

@@ -129,6 +129,7 @@ fn probe(root: &Path, script: &Path) {
              then echo REACHABLE; else echo hidden; fi > out-bus\n\
              if [ -S /run/dbus/system_bus_socket ]; \
              then echo REACHABLE; else echo hidden; fi > out-system-bus\n\
+             echo \"$FAKE_SETTING\" > out-setting\n\
              echo \"$HOME\" > out-home\ntouch \"$HOME/written-by-the-game\"\n",
             game.display(),
             see("marker", root.join("marker").display().to_string()),
@@ -161,7 +162,19 @@ async fn an_isolated_linux_game_sees_nothing_of_the_home_folder() {
     probe(&root, &root.join("game/start.sh"));
     std::fs::write(root.join("game/gameinfo"), b"[FAKE] Game\n").unwrap();
     let mut install = linux_install(&root);
-    let spec = runner::launch_spec(&dirs, &install, None).unwrap();
+    let db = slatty_core::db::Db::in_memory().unwrap();
+    slatty_core::environment::save(
+        &db,
+        Some(&install.game_id),
+        &[],
+        vec![slatty_core::environment::Variable {
+            name: "FAKE_SETTING".into(),
+            value: "kept inside".into(),
+            enabled: true,
+        }],
+    )
+    .unwrap();
+    let spec = runner::game_launch_spec(&db, &dirs, &install).unwrap();
     let log = root.join("game.log");
 
     // Without the measures, the user's environment shares the home folder and the folders it
@@ -198,6 +211,7 @@ async fn an_isolated_linux_game_sees_nothing_of_the_home_folder() {
     clear_results(&root);
 
     run(&spec, &log).await;
+    assert_eq!(result(&root, "out-setting"), "kept inside");
     assert_eq!(result(&root, "out-marker"), "hidden");
     assert_eq!(result(&root, "out-secret"), "hidden");
     assert_ne!(result(&root, "out-steam"), "VISIBLE");

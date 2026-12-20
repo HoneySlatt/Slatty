@@ -38,6 +38,7 @@ by default.
 - **Playing**: Windows games through
   [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and the Proton build of
   your choice, isolated from your files; Linux games natively; controller compatibility per game;
+  [environment variables](docs/user-guide.md#environment-variables) with defaults and per-game overrides;
   play time reported to GOG (can be turned off); GOG's post-install setup at the first launch.
 - **Saves and achievements**: cloud saves synced before and after each session, decided on file
   contents, never replaced without a copy, conflicts never settled by themselves; achievements as

@@ -21,7 +21,9 @@ made-up ids, throwaway folders named after the process id):
   leaves a half-done uninstall; games added by hand keep their files.
 - **Running games:** launch commands, the isolation environment and its refusals, the session
   supervisor with detached processes and `setsid` double forks (real processes), Comet's unlocks
-  read from its database.
+  read from its database. A fake native game reports the variables it received after a global
+  default, a game override and a disabled override. The isolation test below also checks that
+  a saved variable reaches a native game inside the container.
 - **Proton builds:** downloads, sums, unpacking without leaving the folder, `-latest` links, updates
   and pruning, sharing with Steam.
 - **Steam:** the client's files (text and binary KeyValues, `appinfo.vdf` 40 and 41, stats files,
@@ -30,8 +32,9 @@ made-up ids, throwaway folders named after the process id):
   Steam's folders, and GOG never asked about a Steam game.
 - **Interface:** the real `update` and `view` driven by Iced's simulator, one module per area under
   `crates/gui/src/tests`; the state's own pieces (motion, tasks, pictures, the theme file) in
-  `crates/app`, beside them. They start from a fake state (`slatty_app::testing`) and never run
-  the state's tasks.
+  `crates/app`, beside them. They start from a fake state (`slatty_app::testing`). The launch
+  environment test runs the editor's load and save tasks against its in-memory database.
+  Other tests supply the answers to the state's tasks.
 - **Command line:** `crates/cli/tests` start real `slatty` processes against fake games and a fake
   Steam installation.
 

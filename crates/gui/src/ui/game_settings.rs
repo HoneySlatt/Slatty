@@ -83,6 +83,22 @@ impl App {
                 .into(),
             ));
         }
+        let environment = section(
+            Icon::Wrench,
+            "Environment variables",
+            row![
+                button(text("Edit variables").size(14))
+                    .padding([8, 16])
+                    .on_press(Message::Environment(crate::environment::Edit::Open(Some(
+                        g.id.clone()
+                    ))))
+                    .style(theme::tonal),
+                note("Override the defaults for this game."),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .into(),
+        );
         // An emulated game: its emulator, which is not isolated, and nothing of GOG's.
         if let Some(&e) = self.emulated.get(&g.id) {
             let program = match self.emulators.programs.get(&e) {
@@ -98,6 +114,7 @@ impl App {
                     .spacing(10)
                     .into(),
             ));
+            sections.push(environment);
             return stacked(sections);
         }
         // A native build runs without Proton.
@@ -183,6 +200,7 @@ impl App {
                     .into(),
             ),
         }
+        sections.push(environment);
         stacked(sections)
     }
 }

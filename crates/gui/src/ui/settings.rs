@@ -341,6 +341,15 @@ impl App {
         if self.steamgriddb {
             rows.push(self.steamgriddb_key_row(wide));
         }
+        rows.push(setting(
+            wide,
+            "Environment variables",
+            note("Defaults for games Slatty starts. Steam manages its own games."),
+            Some(action(
+                "Edit variables",
+                Message::Environment(crate::environment::Edit::Open(None)),
+            )),
+        ));
         rows
     }
 

@@ -31,8 +31,8 @@ You remember nothing from earlier sessions: what is not in these files is lost.
 - The current milestone, or what the owner asks. A request that changes the plan goes into the PLAN.
 - No later stage, no abstraction prepared for one, nothing built because the roadmap mentions it.
 - A task needs something out of scope: stop and say so.
-- Iced receives bug fixes only; all interface work waits for Stage 5, the port onto
-  uwui ([ADR-0030](docs/adr/0030-ported-second-onto-uwui.md)). No other interface framework.
+- Iced gets fixes and [one exception](docs/adr/0044-launch-environment.md) until
+  [Stage 5 on uwui](docs/adr/0030-ported-second-onto-uwui.md). No other interface framework.
 
 ## Commands
 

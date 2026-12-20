@@ -9,6 +9,7 @@ pub mod couch;
 pub mod downloads;
 pub mod edit;
 pub mod emulators;
+pub mod environment;
 pub mod epic;
 pub mod format;
 pub mod geometry;
@@ -219,6 +220,7 @@ pub struct App {
     pub maintenance: HashMap<String, MaintenanceView>,
     pub library_root: String,
     pub settings_view: settings::SettingsView,
+    pub environment: Option<environment::Editor>,
     /// Build installed when a game has both, unless changed in its install dialog.
     pub default_platform: Platform,
     /// The play time shown for a game owned on GOG and on Steam.
@@ -425,6 +427,7 @@ impl Default for App {
             unfocused: false,
             installability: HashMap::new(),
             settings_view: settings::SettingsView::default(),
+            environment: None,
             proton: None,
             proton_choices: Vec::new(),
             runners: runners::RunnersView::default(),
@@ -559,6 +562,7 @@ pub enum Message {
     Couch(couch::CouchMsg),
     Maintenance(MaintenanceMsg),
     Settings(SettingsMsg),
+    Environment(environment::Edit),
     Runners(runners::RunnersMsg),
     Steam(steam::SteamMsg),
     Epic(epic::EpicMsg),
@@ -625,6 +629,7 @@ impl Message {
                 | Message::CachedCovers(_)
                 | Message::Image(..)
                 | Message::Key(_)
+                | Message::Environment(_)
                 | Message::Install(InstallMsg::Progress(..))
                 | Message::Offline(offline::OfflineMsg::Progress(..))
                 // Moves in the couch mode; what they start (a favourite) goes through `update`,
@@ -864,7 +869,7 @@ impl App {
 
     /// What each drawer and dialog layer shows, by layer: one changed to something new comes
     /// into place (`arrivals`).
-    fn layers(&self) -> [(&'static str, Option<String>); 7] {
+    fn layers(&self) -> [(&'static str, Option<String>); 8] {
         let on_page = self.selected.as_ref();
         [
             (
@@ -883,6 +888,10 @@ impl App {
                     .map(|(id, panel)| format!("{id} {panel:?}")),
             ),
             ("add", self.add_game.as_ref().map(|_| String::new())),
+            (
+                "environment",
+                self.environment.as_ref().map(|_| String::new()),
+            ),
             ("launch", self.launch_prompt.clone()),
             ("quit", self.quit_confirm.as_ref().map(|_| String::new())),
             ("forget", self.forget_confirm.then(String::new)),
@@ -1258,6 +1267,7 @@ impl App {
             }
             Message::Maintenance(msg) => return self.update_maintenance(msg),
             Message::Settings(msg) => return self.update_settings(msg),
+            Message::Environment(edit) => return self.update_environment(edit),
             Message::Runners(msg) => return self.update_runners(msg),
             Message::Emulators(msg) => return self.update_emulators(msg),
             Message::Steam(msg) => return self.update_steam(msg),
@@ -1321,6 +1331,12 @@ impl App {
             return;
         }
         if self.launch_prompt.take().is_some() {
+            return;
+        }
+        if let Some(editor) = &self.environment {
+            if !editor.busy {
+                self.environment = None;
+            }
             return;
         }
         if std::mem::take(&mut self.login_open) {

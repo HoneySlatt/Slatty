@@ -230,7 +230,7 @@ pub fn list_json(ctx: &Ctx) -> Result<()> {
 
 pub fn print_spec(ctx: &Ctx, game_id: &str) -> Result<()> {
     let install = get(ctx, game_id)?;
-    let spec = runner::game_launch_spec(&ctx.db, &ctx.dirs, &install)?;
+    let spec = runner::game_launch_preview(&ctx.db, &ctx.dirs, &install)?;
     // The program, its arguments and its folder come from the game's own goggame-*.info.
     println!("program: {}", shown(spec.program.display()));
     println!("args:    {:?}", spec.args);

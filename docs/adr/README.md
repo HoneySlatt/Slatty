@@ -43,7 +43,7 @@ repository, which can be a little after it was taken.
 | [0027](0027-linux-features-refused-on-windows-not-compiled-out.md) | Linux's features refused on Windows where they start, not compiled out, until Stage 5 | Accepted |
 | [0028](0028-windows-asks-before-gogs-setup-at-launch.md) | On Windows, GOG's setup runs once the person agreed, asked at launch | Accepted |
 | [0029](0029-every-installed-file-flushed-on-windows.md) | On Windows every file an install writes is flushed to the disk before it takes its name | Accepted |
-| [0030](0030-ported-second-onto-uwui.md) | Slatty ported onto uwui second, after the music player | Accepted; amends 0020 (no longer the pilot) and 0025 (the pause lasts until Slatty's turn; 0.3 once Stage 5's exit holds); amended by 0034, 0036 and 0041 |
+| [0030](0030-ported-second-onto-uwui.md) | Slatty ported onto uwui second, after the music player | Accepted; amends 0020 (no longer the pilot) and 0025 (the pause lasts until Slatty's turn; 0.3 once Stage 5's exit holds); amended by 0034, 0036, 0041 and 0044 |
 | [0031](0031-iceds-figures-measured-again-during-the-pause.md) | Iced's figures measured again, by a command, during the pause | Accepted; amends 0020 (the bar is Iced's figures measured again) and 0025 (one milestone during the pause); amended by 0043 |
 | [0032](0032-gpl-kept-on-a-permissive-framework.md) | GPL-3.0-or-later kept, on a framework under MIT OR Apache-2.0 | Accepted |
 | [0033](0033-a-push-of-markdown-alone-checks-only-the-links.md) | A push of Markdown alone checks only the links | Accepted; amends 0026 (a fourth part, not every part in every run) |
@@ -54,6 +54,7 @@ repository, which can be a little after it was taken.
 | [0038](0038-long-operations-owned-by-the-core.md) | Long operations owned by the core; the interface's state free of any framework | Accepted; supersedes 0019; amends 0034 (where the downloads' rules live) |
 | [0039](0039-rust-toolchain-review-at-resumption.md) | Rust toolchain review at resumption | Accepted |
 | [0040](0040-secrets-in-files-when-chosen.md) | Secrets in files of their own, when the person chooses it | Accepted; amends 0004 |
-| [0041](0041-data-fixes-and-a-watch-during-the-pause.md) | Data fixes and a watch for new versions during the pause; the foundations first at Stage 5 | Accepted; amends 0025 and 0030 (four milestones during the pause) |
+| [0041](0041-data-fixes-and-a-watch-during-the-pause.md) | Data fixes and a watch for new versions during the pause; the foundations first at Stage 5 | Accepted; amends 0025 and 0030 (four milestones during the pause); amended by 0042 and 0044 |
 | [0042](0042-epic-removed.md) | Epic removed from Slatty, and what it left behind cleaned | Accepted; amends 0034 (Epic no longer a store) and 0041 (a fifth milestone during the pause) |
 | [0043](0043-a-new-machine-for-the-high-tier.md) | A new machine for the high tier; the old figures kept as history | Accepted; amends 0024 (the high tier's machine) and 0031 (Iced measured again before the port) |
+| [0044](0044-launch-environment.md) | Global and per-game launch variables during the pause | Accepted. Amends 0030 and 0041 for this editor only. |

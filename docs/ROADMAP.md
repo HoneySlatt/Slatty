@@ -27,8 +27,9 @@ the Deck, and Windows games isolated. No other launcher does the last three.
 
 It runs on Linux today. Its interface moves to uwui, built in SlimeEngine and in its own
 repository: Slatty is one of the programs of uwui's first stage, ported whole
-([Stage 5](#stage-5--the-interface-on-uwui-windows-included--03)). Every piece of interface work
-waits for that move. Slatty pauses until its turn comes; then its interface moves first, the Steam
+([Stage 5](#stage-5--the-interface-on-uwui-windows-included--03)). New interface work waits
+except for the [launch environment editor](adr/0044-launch-environment.md).
+Slatty pauses until its turn comes; then its interface moves first, the Steam
 Deck and saves everywhere next, Windows after
 ([ADR-0025](adr/0025-paused-after-m3-3-until-slime-ui.md),
 [ADR-0030](adr/0030-ported-second-onto-uwui.md), [ADR-0034](adr/0034-what-slatty-is-to-become.md)).
@@ -165,7 +166,7 @@ laptop has not run Slatty.
 | Command line start-up | `slatty library list` at 10,000 games ≤ 30 ms warm |
 | Verifying a file | Bound by the disk: at most 10 % over reading the file alone |
 
-Left for the interface on uwui (Stage 5), since Iced receives bug fixes only: rendering checked
+Left for the interface on uwui (Stage 5): rendering checked
 against reference images at scales 1 and 2; WCAG 2.2 at level AA on the desktop and in the couch
 mode (screen readers, full keyboard and gamepad use, reduced motion and transparency, contrast);
 captures and recordings judged blind against the most refined current interfaces, by judges who
@@ -194,7 +195,7 @@ alone ([ADR-0036](adr/0036-slattys-bar-against-the-market.md)).
 | Secrets and privacy | Tokens only in the system keyring; every third party off until turned on; no telemetry ([ADR-0004](adr/0004-tokens-only-in-the-system-keyring.md), [ADR-0005](adr/0005-every-third-party-off-until-turned-on.md)) |
 | Running Windows games on Linux | umu and Proton builds Slatty downloads; isolation through umu's container ([ADR-0009](adr/0009-isolation-through-umus-container.md), [ADR-0010](adr/0010-proton-builds-downloaded-by-slatty.md)) |
 | Other stores | Steam read from its files and played through its client, Slatty's installed games written into its shortcuts while it is closed; GOG never told of other stores' games ([ADR-0013](adr/0013-steam-read-from-its-files-played-through-its-client.md), [ADR-0014](adr/0014-gog-never-told-of-other-stores-games.md), [ADR-0034](adr/0034-what-slatty-is-to-become.md)) |
-| Interface | Iced, with bug fixes only, until uwui runs Slatty; every piece of interface work waits for uwui; two interfaces, the desktop's and the couch mode's, with uwui's gamepads and focus; the interface's state in uwui's signals over pure models free of any framework ([ADR-0015](adr/0015-iced-for-the-interface.md), [ADR-0018](adr/0018-a-couch-mode-of-its-own.md), [ADR-0038](adr/0038-long-operations-owned-by-the-core.md), [ADR-0020](adr/0020-gpui-set-aside-for-slime-ui.md), [ADR-0030](adr/0030-ported-second-onto-uwui.md), [ADR-0034](adr/0034-what-slatty-is-to-become.md)) |
+| Interface | Iced until uwui runs Slatty, limited to fixes and [ADR-0044](adr/0044-launch-environment.md). Two interfaces, the desktop's and the couch mode's, with uwui's gamepads and focus. The interface's state in uwui's signals over pure models free of any framework ([ADR-0015](adr/0015-iced-for-the-interface.md), [ADR-0018](adr/0018-a-couch-mode-of-its-own.md), [ADR-0038](adr/0038-long-operations-owned-by-the-core.md), [ADR-0020](adr/0020-gpui-set-aside-for-slime-ui.md), [ADR-0030](adr/0030-ported-second-onto-uwui.md), [ADR-0034](adr/0034-what-slatty-is-to-become.md)) |
 | Themes | Slatty's themes in uwui's format; a person's `theme.toml` converted, the old file kept ([ADR-0034](adr/0034-what-slatty-is-to-become.md)) |
 | Translations | Through uwui's (Fluent); French with the port ([ADR-0034](adr/0034-what-slatty-is-to-become.md)) |
 | Platforms | Linux (Wayland and X11, x86-64); Windows 10 and 11 from one code base, built from Linux, its window coming with uwui ([ADR-0022](adr/0022-windows-hosts.md)); unchanged by uwui's other targets ([ADR-0030](adr/0030-ported-second-onto-uwui.md)); the interface on uwui holds no line written for one platform ([ADR-0036](adr/0036-slattys-bar-against-the-market.md)) |
@@ -245,7 +246,8 @@ Only M3.3's check on Windows, M5.0, Iced's figures measured again
 ([ADR-0031](adr/0031-iceds-figures-measured-again-during-the-pause.md)), M5.1 to M5.4, two
 problems of data, the compatibility of stored formats and a watch for new versions
 ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)), and M5.5, Epic removed
-([ADR-0042](adr/0042-epic-removed.md)), run meanwhile.
+([ADR-0042](adr/0042-epic-removed.md)), run meanwhile, along with the launch environment editor
+([ADR-0044](adr/0044-launch-environment.md)).
 
 ### Stage 1 — GOG on Linux → 0.1.0 (done, 2026-10-21)
 

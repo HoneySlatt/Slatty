@@ -1,5 +1,86 @@
 use super::*;
 
+#[tokio::test]
+async fn launch_environment_edits_defaults_and_overrides_without_changing_other_games() {
+    use crate::environment::Edit;
+    use crate::task::Action;
+    use futures::StreamExt;
+    use slatty_core::environment::load;
+
+    async fn edit(app: &mut App, edit: Edit) {
+        if let Some(mut actions) = app.update(Message::Environment(edit)).into_stream() {
+            while let Some(action) = actions.next().await {
+                if let Action::Output(message) = action {
+                    let _ = app.update(message);
+                }
+            }
+        }
+    }
+
+    let mut app = library_app();
+    let db = app.core.as_ref().unwrap().db.clone();
+    app.page = Page::Settings;
+    assert!(render(&app).find("Edit variables").is_ok());
+    edit(&mut app, Edit::Open(None)).await;
+    edit(&mut app, Edit::Add).await;
+    edit(&mut app, Edit::Name(0, "MANGOHUD".into())).await;
+    edit(&mut app, Edit::Value(0, "1".into())).await;
+    edit(&mut app, Edit::Save).await;
+    assert!(app.environment.is_none());
+    assert_eq!(load(&db, None).unwrap()[0].value, "1");
+
+    app.page = Page::Library;
+    open(&mut app, "3", Some(Panel::GameSettings));
+    settle(&mut app);
+    let message = {
+        let mut ui = render(&app);
+        ui.click("Edit variables").unwrap();
+        ui.into_messages()
+            .find_map(|m| match m {
+                Message::Environment(edit) => Some(edit),
+                _ => None,
+            })
+            .unwrap()
+    };
+    edit(&mut app, message).await;
+    settle(&mut app);
+    assert!(render(&app).find("Override").is_ok());
+    edit(&mut app, Edit::Override(0)).await;
+    edit(&mut app, Edit::Toggle(0, false)).await;
+    edit(&mut app, Edit::Add).await;
+    edit(&mut app, Edit::Name(1, "WINEPREFIX".into())).await;
+    edit(&mut app, Edit::Value(1, "120".into())).await;
+    edit(&mut app, Edit::Save).await;
+    assert!(app.environment.as_ref().unwrap().error.is_some());
+    assert!(load(&db, Some("3")).unwrap().is_empty());
+    edit(&mut app, Edit::Name(1, "DXVK_FRAME_RATE".into())).await;
+    app.window = Size::new(800.0, 560.0);
+    let mut ui = render_window(&app);
+    snapshot(&mut ui, "game-environment");
+    ui.click("Save").unwrap();
+    assert!(
+        ui.into_messages()
+            .any(|m| matches!(m, Message::Environment(Edit::Save)))
+    );
+    edit(&mut app, Edit::Save).await;
+    let rows = load(&db, Some("3")).unwrap();
+    assert!(!rows[0].enabled);
+    assert_eq!(rows[1].value, "120");
+    assert!(load(&db, None).unwrap()[0].enabled);
+    assert!(load(&db, Some("4")).unwrap().is_empty());
+
+    edit(&mut app, Edit::Open(Some("3".into()))).await;
+    edit(&mut app, Edit::Remove(0)).await;
+    app.go_back();
+    assert!(app.environment.is_none());
+    assert_eq!(app.panel, Some(Panel::GameSettings));
+    assert_eq!(load(&db, Some("3")).unwrap(), rows);
+    edit(&mut app, Edit::Open(Some("3".into()))).await;
+    edit(&mut app, Edit::Remove(0)).await;
+    edit(&mut app, Edit::Save).await;
+    assert_eq!(load(&db, Some("3")).unwrap(), rows[1..]);
+}
+
 #[test]
 fn settings_page_holds_account_library_and_install_options() {
     let mut app = library_app();

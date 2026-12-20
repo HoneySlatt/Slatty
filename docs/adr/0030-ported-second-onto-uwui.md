@@ -8,7 +8,8 @@
   decisions taken; the market's bar in its exit),
   [0036](0036-slattys-bar-against-the-market.md) (build times measured during the pause; macOS an
   open decision) and [0041](0041-data-fixes-and-a-watch-during-the-pause.md) (four milestones
-  during the pause; the foundations first at Stage 5)
+  during the pause; the foundations first at Stage 5) and
+  [0044](0044-launch-environment.md) (the launch environment editor during the pause)
 - Date: 2026-11-05
 
 ## Context

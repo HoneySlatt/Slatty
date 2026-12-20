@@ -137,7 +137,7 @@ The tools open in drawers beside the page:
 | Where | Drawer |
 |---|---|
 | Install button | Version, download and disk size, free space, platform, folder, language, DLC, Proton and game version; Start or Discard |
-| Sliders (top right, installed games) | **Game settings**: folder, launch option, Proton build, controller compatibility, isolation, game version, language and DLC |
+| Sliders (top right, installed games) | **Game settings**: folder, launch option, environment variables, Proton build, controller compatibility, isolation, game version, language and DLC |
 | ⋮ (top right, GOG games and games added by hand) | **Manage**: verify, repair, check for update, uninstall. Verify, repair and updates show their progress and can be paused. For a GOG game, installed or not, **Download installers…** opens **Offline installers** (see [Offline installers](#offline-installers)) |
 | Cloud saves card | Status, save folder, what a sync would do, **Check**, **Sync now**, conflict choices |
 | Achievements card | Every achievement, from the most common to the rarest, with Unlock and Clear once allowed |
@@ -319,6 +319,25 @@ A game's output goes to its log (see [Where data is stored](#where-data-is-store
 Some games can be started several ways: the game, and tools such as a configuration program. The
 first Play of such a game asks which one to start, and the choice is kept; **Launch** in Game
 settings changes it.
+
+### Environment variables
+
+Open **Settings → Advanced → Environment variables → Edit variables** for defaults, or
+**Game settings → Environment variables → Edit variables** for one game. Choose **Add variable**,
+enter a name such as `DXVK_FRAME_RATE` and a value such as `120` in separate fields, then **Save**.
+The next launch from the window or `slatty launch` uses them. Steam manages its own games.
+
+- **Override** copies a default into this game's list. Change its value or switch it off to skip
+  that default for this game. **Remove** restores the default. **Cancel** discards all edits.
+- An empty value is passed as empty. A disabled entry sends nothing from Slatty. The game can
+  still inherit a value set outside Slatty. Spaces, quotes, `=` and `$` are literal.
+- Each list holds up to 64 names. Use letters A–Z or a–z, digits and underscores, starting with
+  a letter or underscore. A name holds up to 128 characters and a value up to 4096 bytes on one line.
+- Slatty reserves system, runner and isolation controls such as `PATH`, `WINEPREFIX` and
+  `PRESSURE_VESSEL_SHARE_HOME`. Controller compatibility takes precedence when enabled.
+
+Use only settings you trust. **Never enter secrets.** Values are stored in plain text and the
+game and its runtime can read them. The editor does not install the tools you configure.
 
 ### Controller compatibility
 

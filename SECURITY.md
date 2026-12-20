@@ -302,7 +302,10 @@ What isolation leaves open:
 - **Your environment.** Apart from the variables above, the game inherits your environment: a token
   you keep in an environment variable is visible to it. The modules in `LD_PRELOAD` (MangoHud,
   GameMode) and your Vulkan layers are brought into the container, read-only, as pressure-vessel
-  does for every game.
+  does for every game. [Launch variables](docs/user-guide.md#environment-variables) are trusted
+  local input. They are stored as plain text in the settings database. The game and its tools
+  can read them, log them or change behaviour based on them. Never paste secrets or settings you
+  do not understand. Slatty hides custom values in `launch-spec`.
 - **A program written to break out.** Isolation keeps games out of your files; it is not a boundary
   against code that exploits the kernel, bubblewrap, pressure-vessel or the X server.
 

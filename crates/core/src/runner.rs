@@ -35,28 +35,62 @@ pub struct LaunchSpec {
     pub env: Vec<(String, String)>,
 }
 
-/// Builds the game's launch command with its saved choice and controller compatibility setting.
+/// Builds the game command with its saved launch choice, variables and controller mode.
+/// Returns an error if the game, its settings or its isolation cannot be prepared.
 pub fn game_launch_spec(db: &crate::db::Db, dirs: &Dirs, install: &Install) -> Result<LaunchSpec> {
-    // Its emulator, a program of the user's system: no wrapper, no Proton.
-    if crate::store::is_emulated(&install.game_id) {
-        return crate::emulated::launch_spec(db, dirs, install);
-    }
-    let choice = crate::settings::launch_choice(db, &install.game_id)?;
-    let mut spec = launch_spec(dirs, install, choice.as_deref())?;
+    game_command(db, dirs, install, false)
+}
+
+/// Like [game_launch_spec], for display only. Hides user-entered values.
+pub fn game_launch_preview(
+    db: &crate::db::Db,
+    dirs: &Dirs,
+    install: &Install,
+) -> Result<LaunchSpec> {
+    game_command(db, dirs, install, true)
+}
+
+fn game_command(
+    db: &crate::db::Db,
+    dirs: &Dirs,
+    install: &Install,
+    preview: bool,
+) -> Result<LaunchSpec> {
+    let mut variables = crate::environment::effective(db, &install.game_id)?;
+    let mut spec = if crate::store::is_emulated(&install.game_id) {
+        crate::emulated::launch_spec(db, dirs, install)?
+    } else {
+        let choice = crate::settings::launch_choice(db, &install.game_id)?;
+        launch_spec(dirs, install, choice.as_deref())?
+    };
     if install.platform == Platform::Windows
         && matches!(install.runner, Runner::Umu { .. })
         && crate::settings::controller_compatibility(db, &install.game_id)?
     {
         // UMU-Proton accepts sdlinput through PROTON_ADD_CONFIG; GE and CachyOS also expose
         // environment switches, which must not disable this choice when inherited as zero.
+        let config = variables.remove("PROTON_ADD_CONFIG").map(OsString::from);
+        let hidden = preview && config.is_some();
+        let options = sdl_config(
+            config
+                .or_else(|| std::env::var_os("PROTON_ADD_CONFIG"))
+                .unwrap_or_default(),
+        )?;
         spec.env.extend([
             (
                 "PROTON_ADD_CONFIG".into(),
-                sdl_config(std::env::var_os("PROTON_ADD_CONFIG").unwrap_or_default())?,
+                if hidden { "<hidden>".into() } else { options },
             ),
             ("PROTON_USE_SDL".into(), "1".into()),
             ("PROTON_PREFER_SDL".into(), "1".into()),
         ]);
+    }
+    // A runner setting always wins, including any isolation controls added in future.
+    for (name, value) in variables {
+        if !spec.env.iter().any(|(key, _)| key == &name) {
+            spec.env
+                .push((name, if preview { "<hidden>".into() } else { value }));
+        }
     }
     Ok(spec)
 }
@@ -2197,6 +2231,35 @@ mod tests {
         crate::settings::set_launch_choice(&db, "1", "Configuration").unwrap();
         let spec = game_launch_spec(&db, &dirs, &install).unwrap();
         assert!(spec.args[0].ends_with("config.exe"), "launch choice kept");
+        let custom = [
+            ("PROTON_ADD_CONFIG", "foo"),
+            ("PROTON_USE_SDL", "0"),
+            ("DXVK_FRAME_RATE", "120"),
+        ]
+        .map(|(name, value)| crate::environment::Variable {
+            name: name.into(),
+            value: value.into(),
+            enabled: true,
+        });
+        crate::environment::save(&db, None, &[], custom.to_vec()).unwrap();
+        let spec = game_launch_spec(&db, &dirs, &install).unwrap();
+        assert_eq!(value(&spec.env, "PROTON_ADD_CONFIG"), Some("foo,sdlinput"));
+        assert_eq!(value(&spec.env, "PROTON_USE_SDL"), Some("1"));
+        assert_eq!(
+            spec.env
+                .iter()
+                .filter(|(k, _)| k == "PROTON_USE_SDL")
+                .count(),
+            1
+        );
+        assert_eq!(value(&spec.env, "DXVK_FRAME_RATE"), Some("120"));
+        let preview = game_launch_preview(&db, &dirs, &install).unwrap();
+        for key in ["PROTON_ADD_CONFIG", "DXVK_FRAME_RATE"] {
+            assert_eq!(value(&preview.env, key), Some("<hidden>"));
+        }
+        let setup = windows_command(&dirs, &install, vec!["reg".into()], dir.clone()).unwrap();
+        assert_eq!(value(&setup.env, "DXVK_FRAME_RATE"), None);
+        crate::environment::save(&db, None, &custom, Vec::new()).unwrap();
         install.runner = Runner::Wine {
             wine: "wine".into(),
             prefix: dir.join("prefix"),

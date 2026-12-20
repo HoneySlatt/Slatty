@@ -75,6 +75,7 @@ become the session supervisor (see [Game sessions](#game-sessions)).
 | Module | Responsibility |
 |---|---|
 | `runner` | Launch commands for umu and Proton, Wine and native games; prefix creation; isolation |
+| `environment` | Validation, storage and precedence of launch variables |
 | `umu` | A game's id in umu's database, so umu applies its fixes |
 | `session` | The session supervisor (a subreaper on Linux, a job object on Windows: `session::windows`), session records, play time |
 | `play` | The whole play flow (see [Play](#play)) |
@@ -148,6 +149,7 @@ The modules below are the state's (`crates/app/src`) unless named under `ui/`, `
 | `epic` | Epic's games beside GOG's: signing in from Settings → Account, the library read at start |
 | `add`, `edit` | Adding a game by hand or an emulated one; editing a game's title and images |
 | `runners`, `emulators`, `settings` | Settings → Runners; Settings → Emulators and its scan; the rest of Settings |
+| `environment`, `ui/environment` | The shared editor for launch defaults and game overrides |
 | `couch`, `pad` | The couch mode: where its focus is, its moves, its lists (home rows, its library, its downloads); gamepads read through gilrs on a thread of their own, a held direction repeating, and its keys (see [Couch mode](#couch-mode)) |
 | `notify` | Cards in the window, each sliding in, desktop notifications |
 | `motion` | Covers answering the pointer or the couch mode's focus (shown by degrees, going back once left), drawers and dialogs coming into place, each by its layer, the couch mode's Home fading its key art into the next; frames drawn only while one moves |
@@ -165,7 +167,7 @@ The modules below are the state's (`crates/app/src`) unless named under `ui/`, `
 
 Each feature keeps its state, messages and background tasks in its module:
 
-- `add`, `couch`, `downloads`, `edit`, `emulators`, `epic`, `install`, `maintenance`, `notify`,
+- `add`, `couch`, `downloads`, `edit`, `emulators`, `environment`, `epic`, `install`, `maintenance`, `notify`,
   `offline`, `runners`, `settings`, `sidebar`, `steam` and `updates` have a message enum of their
   own and an `impl App { fn update_<feature>(…) }` block;
 - `play` has `PlayMsg` and `on_play`;
@@ -466,15 +468,22 @@ refused where they start (`platform::linux_only`,
 [ADR-0027](adr/0027-linux-features-refused-on-windows-not-compiled-out.md)); Epic's games and games
 added by hand are not played there yet.
 
-`runner::game_launch_spec` applies the saved launch choice and the per-game
-`controller_compatibility:<id>` setting, off when absent. Both `play` and `slatty launch-spec`
-use it. For Windows games through Proton, it adds `sdlinput` to `PROTON_ADD_CONFIG` while
+`runner::game_launch_spec` and its redacted preview share the game command. The
+[`environment` module](../crates/core/src/environment.rs) reads the global `launch_env` and
+per-game `launch_env:<id>` settings. Each is a version 1 JSON object with a `variables` array
+of name, value and enabled state. The editor reads on demand and saves off the interface
+thread. A transaction checks the original list before replacing it. The game process receives
+the merged variables, including when it is an emulator. Setup, Comet and the Steam client do
+not receive them. See [ADR-0044](adr/0044-launch-environment.md).
+
+The same command applies the saved launch choice and the per-game
+`controller_compatibility:<id>` setting, off when absent. For Windows games through Proton,
+it adds `sdlinput` to `PROTON_ADD_CONFIG` while
 preserving the user's other options, and sets `PROTON_USE_SDL=1` and `PROTON_PREFER_SDL=1`.
 UMU-Proton reads only `PROTON_ADD_CONFIG`, Proton-CachyOS only the two variables, GE-Proton all
 three; set to 1, the variables also keep an inherited zero from cancelling the mode. Valve's
 Proton builds have no SDL input mode and ignore all three. Setup tools do not receive these
-additions. With the switch off, the launch
-environment is unchanged; explicit options inherited from the launcher still apply.
+additions. With the switch off, saved variables and options inherited from the launcher still apply.
 The interface reads the switches at start, keeps them in memory and saves each change to the
 settings table; no game folder or prefix is edited for the setting.
 

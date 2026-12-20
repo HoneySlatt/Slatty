@@ -6,6 +6,7 @@ mod cloud;
 mod couch;
 mod downloads;
 mod edit;
+mod environment;
 mod even_grid;
 pub(crate) use crate::format;
 mod game;
@@ -170,6 +171,11 @@ impl App {
                     .as_ref()
                     .filter(|_| self.selected.is_none())
                     .map(|d| self.add_dialog(empty(), d)),
+            )
+            .push(
+                self.environment
+                    .as_ref()
+                    .map(|editor| self.environment_dialog(empty(), editor)),
             )
             .push(
                 self.launch_prompt

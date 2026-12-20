@@ -104,7 +104,7 @@ one there at another size is never replaced.
 | `slatty launch <id> --no-cloud` | Without syncing cloud saves before and after |
 | `slatty launch <id> --no-comet` | Without Comet: no achievements reported during this session |
 | `slatty launch <id> --setup` / `--no-setup` | On Windows: runs GOG's pending setup without asking, or leaves it pending. Without either, the launch asks first, as the setup may ask Windows for administrator rights; with no terminal to ask on, the setup waits |
-| `slatty launch-spec <id>` | Prints the exact command, folder and environment a launch would use, including controller compatibility saved in Game settings; for an Epic game, without the sign-in arguments a launch adds |
+| `slatty launch-spec <id>` | Prints the command, folder and environment changes, including controller compatibility. Values from the [environment editor](user-guide.md#environment-variables) are hidden. Epic sign-in arguments are omitted. |
 | `slatty isolation <id>` | Whether the game runs isolated from your files |
 | `slatty isolation <id> --on` / `--off` | Changes it from the next launch on |
 | `slatty setup <id>` | Runs GOG's post-install setup again; on Windows, it may ask Windows for administrator rights. `--dry-run` shows what it would do; `--force` runs it even if it already ran for this build |

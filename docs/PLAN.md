@@ -1,9 +1,7 @@
 # Plan
 
-This file says what is being worked on now: the milestones of the current stage, their status and
-how each one is checked. The known debt is in [`debt.md`](debt.md); direction beyond this stage is
-in [`ROADMAP.md`](ROADMAP.md); decisions are in [`adr/`](adr/README.md). A *stage* is a step of the
-roadmap; a *milestone* is a small, verifiable step of a stage.
+The current stage and its milestones. See [known debt](debt.md), the [roadmap](ROADMAP.md)
+and [decisions](adr/README.md). Each milestone is a small, verifiable step of a stage.
 
 Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#definition-of-done).
 
@@ -21,7 +19,8 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
   comes next, then M5.2.
 - **Paused** ([ADR-0025](adr/0025-paused-after-m3-3-until-slime-ui.md)) until uwui's plan opens
   Slatty's port, whole, in uwui's first stage ([ADR-0030](adr/0030-ported-second-onto-uwui.md),
-  [ADR-0034](adr/0034-what-slatty-is-to-become.md)); until then Iced receives bug fixes only. What
+  [ADR-0034](adr/0034-what-slatty-is-to-become.md)). The one new Iced feature during the pause,
+  [global and per-game launch variables](adr/0044-launch-environment.md), is implemented. What
   Slatty asks of uwui is in [uwui-needs.md](uwui-needs.md).
 - **Rust toolchain**: keep the current toolchain and the declared minimum of Rust 1.90 during
   the pause. Reassess the stable release available when Stage 5 starts
