@@ -11,7 +11,7 @@
       # Dummy GalaxyCommunication service from Comet's sources, cross-built for Windows.
       galaxyCommunication =
         pkgs:
-        pkgs.pkgsCross.mingwW64.stdenv.mkDerivation {
+        pkgs.pkgsCross.mingw-msvcrt-x86_64.stdenv.mkDerivation {
           pname = "galaxy-communication";
           inherit (pkgs.comet-gog) version src;
           sourceRoot = "source/dummy-service";
@@ -147,7 +147,7 @@
         # in a Wine prefix of its own under target/windows.
         windows =
           let
-            cross = pkgs.pkgsCross.mingwW64;
+            cross = pkgs.pkgsCross.mingw-msvcrt-x86_64;
             cc = "${cross.stdenv.cc}/bin/x86_64-w64-mingw32";
             # aws-lc's entropy source includes sched.h, which MinGW keeps with its POSIX threads.
             pthreads = cross.windows.pthreads;
