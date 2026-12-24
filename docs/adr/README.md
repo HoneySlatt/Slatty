@@ -54,7 +54,6 @@ repository, which can be a little after it was taken.
 | [0038](0038-long-operations-owned-by-the-core.md) | Long operations owned by the core; the interface's state free of any framework | Accepted; supersedes 0019; amends 0034 (where the downloads' rules live) |
 | [0039](0039-rust-toolchain-review-at-resumption.md) | Rust toolchain review at resumption | Accepted |
 | [0040](0040-secrets-in-files-when-chosen.md) | Secrets in files of their own, when the person chooses it | Accepted; amends 0004 |
-| [0041](0041-data-fixes-and-a-watch-during-the-pause.md) | Data fixes and a watch for new versions during the pause; the foundations first at Stage 5 | Accepted; amends 0025 and 0030 (four milestones during the pause); amended by 0042 and 0044 |
-| [0042](0042-epic-removed.md) | Epic removed from Slatty, and what it left behind cleaned | Accepted; amends 0034 (Epic no longer a store) and 0041 (a fifth milestone during the pause) |
+| [0041](0041-data-fixes-and-a-watch-during-the-pause.md) | Data fixes and a watch for new versions during the pause; the foundations first at Stage 5 | Accepted; amends 0025 and 0030 (four milestones during the pause); amended by 0044 |
 | [0043](0043-a-new-machine-for-the-high-tier.md) | A new machine for the high tier; the old figures kept as history | Accepted; amends 0024 (the high tier's machine) and 0031 (Iced measured again before the port) |
 | [0044](0044-launch-environment.md) | Global and per-game launch variables during the pause | Accepted. Amends 0030 and 0041 for this editor only. |

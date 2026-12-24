@@ -2,7 +2,6 @@
 
 - Status: Accepted; amends [0025](0025-paused-after-m3-3-until-slime-ui.md) and
   [0030](0030-ported-second-onto-uwui.md) (four milestones run during the pause); amended by
-  [0042](0042-epic-removed.md) (a fifth, which removes Epic's interface parts) and
   [0044](0044-launch-environment.md) (the launch environment editor during the pause)
 - Date: 2026-12-13
 
