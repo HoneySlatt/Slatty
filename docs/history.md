@@ -168,6 +168,31 @@ in-memory stores, and the program ran on made-up games. Windows' part ran under 
 
 **Where it stands.** Done 2026-12-24.
 
+### M5.4 — A watch for new versions
+
+**Goal.** Slatty is told of new releases of Rust, of its crates and of its flake's inputs; the watch
+changes nothing by itself.
+
+**Delivered.** [ADR-0047](adr/0047-a-monthly-report-of-new-versions.md), the owner's two choices: a
+script and a workflow of Slatty's own rather than Dependabot or Renovate, and a report once a month.
+`scripts/new-versions.sh` prints it; `.github/workflows/new-versions.yml` keeps it in one GitHub
+issue, assigned to the owner, with a comment each time.
+
+**Found.** The closing review found that the first version left out crates locked in several
+versions (165 updates listed out of 178) and could take an answer of Cargo's it did not understand
+for "nothing new"; the script now stops unless it lists as many versions as Cargo announces. On the
+way, a test of Comet's was found to fail when the tests ignore SIGINT ([debt](debt.md)).
+
+**First report.** Two runs by hand on 2026-12-24, in
+[issue 8](https://github.com/HoneySlatt/Slatty/issues/8): the first opened it, the second renewed it
+with a comment. Rust 1.100.1 is out, the flake gives 1.98.1; 9 crates are held behind a newer version;
+178 versions could be locked anew; `nixpkgs` is at a commit of 2026-10-08.
+
+**Not verified.** The monthly schedule itself, first due on 2027-01-01, and that GitHub's
+notifications reach the owner.
+
+**Where it stands.** Done 2026-12-24.
+
 ## Stage 3 — Windows, so far
 
 The milestones of Windows' port done under Stage 3

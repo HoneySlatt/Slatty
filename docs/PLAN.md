@@ -11,13 +11,12 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
   Windows from the command line ([M3.3](#m33--play-a-gog-game)), checked by the owner on Windows 11
   with one failure open. What Slatty depends on Linux for, and the port's open questions, are in
   [windows-port.md](windows-port.md).
-- **During the pause, now** ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md),
-  the owner's choice of 2026-12-13): [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content)
-  to [M5.4](#m54--a-watch-for-new-versions), two problems of data in 0.2.0, the compatibility of
-  stored formats and a watch for new versions. M5.1 to M5.3 are done
-  ([ADR-0045](adr/0045-how-stored-formats-evolve.md) decides how stored formats evolve,
-  [ADR-0046](adr/0046-game-files-the-person-changed.md) what becomes of a game file the person
-  changed); M5.4 is next.
+- **During the pause** ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md), the
+  owner's choice of 2026-12-13): [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content)
+  to [M5.4](history.md#m54--a-watch-for-new-versions), two problems of data in 0.2.0, the
+  compatibility of stored formats ([ADR-0045](adr/0045-how-stored-formats-evolve.md)) and a watch
+  for new versions ([ADR-0047](adr/0047-a-monthly-report-of-new-versions.md)). All are done; no
+  other milestone is planned before Stage 5.
 - **Paused** ([ADR-0025](adr/0025-paused-after-m3-3-until-slime-ui.md)) until uwui's plan opens
   Slatty's port, whole, in uwui's first stage ([ADR-0030](adr/0030-ported-second-onto-uwui.md),
   [ADR-0034](adr/0034-what-slatty-is-to-become.md)). The one new Iced feature during the pause,
@@ -67,24 +66,12 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 | [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content) | A cloud file sent again with the same content is not downloaded again | Done 2026-12-14 |
 | [M5.2](history.md#m52--the-compatibility-of-stored-formats) | How stored formats evolve, decided | Done 2026-12-24 |
 | [M5.3](history.md#m53--game-files-the-person-changed) | Repair, updates and uninstall keep the files the person changed | Done 2026-12-24 |
-| [M5.4](#m54--a-watch-for-new-versions) | Slatty is told of new versions of Rust, its crates and its flake's inputs | Next |
+| [M5.4](history.md#m54--a-watch-for-new-versions) | Slatty is told of new versions of Rust, its crates and its flake's inputs | Done 2026-12-24 |
 | [M3.4](#m34--epic-and-steam) | A person plays Epic's and Steam's games on Windows | After Stages 5, 6 and 8 |
 | [M3.5](#m35--games-added-by-hand) | A person adds a game from no store on Windows | After Stages 5, 6 and 8 |
 | [M3.6](#m36--achievements) | Achievements through Comet on Windows | After Stages 5, 6 and 8 |
 | [M3.7](#m37--packaging) | A zip a person can download and run | After Stages 5, 6 and 8 |
 | [M3.8](#m38--real-checks) | Checked by a person on Windows 10 and 11, and documented | After Stages 5, 6 and 8 |
-
-## During the pause
-
-Four milestones before Stage 5, none touching the interface
-([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)). Each one whose behaviour a person
-sees puts its choices to the owner first.
-
-### M5.4 — A watch for new versions
-
-- **Goal.** Slatty is told of new releases of Rust, of its crates and of its flake's inputs; the
-  watch changes nothing by itself.
-- **Done when.** The owner chose the tool, and it reported once, in CI or on a schedule.
 
 ## Stage 3 — Windows
 
@@ -176,6 +163,8 @@ milestones.
 - **GOG's services checked against the real ones**, on a schedule, read-only: a change of GOG's
   (a new GOG Galaxy is announced for 2027) found before a person meets it. It needs a GOG account
   where the check runs ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)).
+- **The GitHub Actions the workflows pin, told of too**: the monthly report leaves them out, and
+  a pinned Action receives no fix by itself.
 - **A Windows runner in CI** for the core's tests, beside Wine: Wine let through no false failure
   but is not Windows (NTFS's file index, POSIX renames, junctions behave as Windows does only
   there).
