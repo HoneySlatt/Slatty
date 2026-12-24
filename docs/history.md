@@ -107,6 +107,33 @@ the backups kept in the virtual machine.
 
 **Where it stands.** Done 2026-12-14.
 
+### M5.2 — The compatibility of stored formats
+
+**Goal.** An ADR, without code: how each stored file says its format, what an older build does
+with a newer file, the database copied before a migration, and how a person goes back to an older
+version (finding 5 of the [audit of 2026-11-17](audits/2026-11-17-architecture.md)).
+
+**Found.** An inventory of what Slatty stores, read from the code at `41c2982`: the database says
+its version and an older build refuses it whole; of the JSON Slatty keeps, only the launch
+variables, rows of its settings, say theirs. An older build reads an install record, a game added by hand or emulated, or an Epic
+install, and drops what it does not know when it saves it. One runner it cannot read fails the
+whole library, and an emulator it does not know leaves its game out without a word. Nothing has
+been lost yet: no stored format changed since 0.2.0.
+
+**Delivered.** [ADR-0045](adr/0045-how-stored-formats-evolve.md). The owner chose among the
+options of six questions: a `format` in each file kept; a newer file read without being rewritten
+when it says an older build may; the database copied before migrating, the copies of the three
+highest versions kept; going back documented in the user guide; each rule built by the first
+milestone that needs it, M5.3 first; no release during the pause. The closing review found a
+seventh, which the owner settled: a new kind of runner, platform or emulator comes with a
+migration, as 0.2.0 would lose its whole library over it. The review also corrected facts of the
+inventory and made the copy safe beside a second process.
+
+**Not verified.** Nothing was built or run: the decision rests on the code read. The copy's time and
+size at 10,000 games are not measured.
+
+**Where it stands.** Done 2026-12-24.
+
 ## Stage 3 — Windows, so far
 
 The milestones of Windows' port done under Stage 3

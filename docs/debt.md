@@ -68,11 +68,17 @@ removed when it is paid; the current stage's plan is in [PLAN.md](PLAN.md).
   made in the core (327 of them), shown as they are; French at Stage 5 and the agents' actions
   need errors as data. Paid at Stage 5's start
   ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)).
-- **Stored files have no format version**: install records, games added by hand and emulated, and
-  Epic's files are JSON an older build reads and may rewrite without the fields it does not know;
-  the database is not copied before a migration; going back to an older version is not documented.
-  Decided in [M5.2](PLAN.md#m52--the-compatibility-of-stored-formats)
-  ([audit](audits/2026-11-17-architecture.md)).
+- **Stored formats: decided, not built** ([ADR-0045](adr/0045-how-stored-formats-evolve.md)).
+  Install records, games added by hand and emulated, and Epic's installs have no `format` yet: an
+  older build reads them and may rewrite them without the fields it does not know. Each gets its
+  format with its first change, the install record in
+  [M5.3](PLAN.md#m53--game-files-the-person-changed). The database is not yet copied before a
+  migration, nor is going back in the user guide; both come with the first migration. The reading
+  entry by entry is not built: one runner or platform a build cannot read fails `Install::list`, so
+  the whole library, and an emulator it does not know hides its game (`emulated::games`); a new
+  kind comes with a migration meanwhile, and the reading with the first milestone that changes a
+  format. 0.2.0 checks no format: going back to it after a format changed loses what it does not
+  know, and no release during the pause changes that.
 - **Saves' limits**: backups of saves are never deleted, so they grow without bound; a save is
   held whole in memory, up to 4 GiB, more than the lowest tier has; a cloud sync cannot be
   cancelled. Stage 8's history and retention ([ADR-0034](adr/0034-what-slatty-is-to-become.md))

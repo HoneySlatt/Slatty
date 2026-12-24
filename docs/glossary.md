@@ -41,6 +41,11 @@ parameters and permission through uwui; read-only actions on local data come fir
 used to run and measure the program without touching a person's own data
 ([testing.md](testing.md#the-application-at-10000-games)).
 
+**Format (of a stored file).** The number a file Slatty keeps carries in its `format` field, raised
+by any change to what it holds; 1 when absent. With `readable_from`, the oldest format that still
+reads it rightly, it says whether an older build may read it without rewriting it
+([ADR-0045](adr/0045-how-stored-formats-evolve.md)).
+
 **Galaxy service.** Comet's dummy `GalaxyCommunication` Windows service, registered in a game's
 prefix so that Galaxy SDK versions that look for it reach Comet
 ([ADR-0011](adr/0011-comet-supervised-beside-the-game.md)).

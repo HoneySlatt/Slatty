@@ -136,6 +136,7 @@ The library stays fluid at **10,000 games**
 - Cloud sync decides by content hashes and per-file history, never dates. Conflicts never resolve
   themselves. Every new case gets a test.
 - The schema changes only by appending to `db::MIGRATIONS`; never edit or reorder a migration.
+  Formats: [ADR-0045](docs/adr/0045-how-stored-formats-evolve.md).
 
 ### Honesty about GOG
 

@@ -1,7 +1,8 @@
 # 0038. Long operations owned by the core; the interface's state free of any framework
 
 - Status: Accepted; supersedes [0019](0019-the-interfaces-state-free-of-any-framework.md); amends
-  [0034](0034-what-slatty-is-to-become.md) (where the downloads' rules live)
+  [0034](0034-what-slatty-is-to-become.md) (where the downloads' rules live); amended by
+  [0045](0045-how-stored-formats-evolve.md) (the database's copy before every migration, and where it is kept)
 - Date: 2026-11-17
 
 ## Context

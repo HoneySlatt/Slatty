@@ -284,6 +284,13 @@ application itself is measured, and [measurements](measurements.md) what it foun
 - **Settings** are key/value rows, each with a constant key, a getter defaulting sensibly when the
   row is missing and a setter in `settings.rs`. The database changes only by appending a migration
   to `db::MIGRATIONS`.
+- **Stored formats** ([ADR-0045](adr/0045-how-stored-formats-evolve.md)). A file Slatty keeps and
+  cannot fetch again says its `format`, 1 when absent; a newer one, when its `readable_from` allows,
+  is read and never rewritten by an older build, and otherwise shown as unreadable and kept. One
+  entry a build cannot read never hides the others, and a field may always be missing, written by
+  an older build. A change of what a column means, or a new kind of runner, platform or emulator,
+  comes with a migration, which an older build refuses. Built file by file with each one's first
+  change: today none of the JSON files has a format ([debt](debt.md)).
 
 ## Main flows
 
@@ -870,9 +877,10 @@ Paths follow the XDG variables; the defaults are shown.
 |---|---|---|
 | Secrets | System keyring, or `~/.local/share/slatty/secrets/` when chosen | nowhere (sign in again) |
 | State | `~/.local/share/slatty/state.db` (accounts, installs, jobs, sessions, sync history, settings, customisations) | nowhere |
-| Install records | `~/.local/share/slatty/manifests/` | GOG, for the same build |
+| Install records | `~/.local/share/slatty/manifests/` | the file list: GOG, for the same build; the setup's state: nowhere |
+| Epic's installs | `~/.local/share/slatty/epic/` | Epic, for the same build |
 | Prefixes, isolated games' homes, backups | `~/.local/share/slatty/{prefixes,homes,backups}/` | nowhere |
-| Games added by hand | `~/.local/share/slatty/added/`, `custom/` (user's images) | nowhere |
+| Games added by hand, emulated games | `~/.local/share/slatty/{added,emulated}/`, `custom/` (user's images) | nowhere |
 | Setup files | `~/.local/share/slatty/{support,redist}/` | GOG |
 | Proton builds, runtime tool | `~/.local/share/slatty/{protons,umu-runtimes}/` | GitHub; made again |
 | Comet | `~/.local/share/slatty/comet/`, `~/.config/slatty/comet/` | GOG |

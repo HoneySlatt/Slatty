@@ -191,7 +191,7 @@ alone ([ADR-0036](adr/0036-slattys-bar-against-the-market.md)).
 | Direction | A showcase of uwui, for the general public; GOG, Steam, Epic, games added by hand and emulated; its own GOG engine, never depending on GOG Galaxy; native and optional pieces ([ADR-0034](adr/0034-what-slatty-is-to-become.md)) |
 | Language | Rust for the whole application; Proton, umu and Comet stay external tools ([ADR-0001](adr/0001-rust-with-proton-umu-and-comet-outside.md)) |
 | Licence | GPL-3.0-or-later; uwui, a dependency, is MIT OR Apache-2.0 ([ADR-0002](adr/0002-gpl-3-0-or-later.md), [ADR-0032](adr/0032-gpl-kept-on-a-permissive-framework.md)) |
-| Storage | SQLite through rusqlite; migrations only appended ([ADR-0003](adr/0003-sqlite-through-rusqlite-behind-a-mutex.md)) |
+| Storage | SQLite through rusqlite; migrations only appended; how stored formats evolve, decided and built as each one changes ([debt](debt.md)): a `format` in each file kept, a newer one read without being rewritten, the database copied before migrating, going back documented ([ADR-0003](adr/0003-sqlite-through-rusqlite-behind-a-mutex.md), [ADR-0045](adr/0045-how-stored-formats-evolve.md)) |
 | Secrets and privacy | Tokens only in the system keyring; every third party off until turned on; no telemetry ([ADR-0004](adr/0004-tokens-only-in-the-system-keyring.md), [ADR-0005](adr/0005-every-third-party-off-until-turned-on.md)) |
 | Running Windows games on Linux | umu and Proton builds Slatty downloads; isolation through umu's container ([ADR-0009](adr/0009-isolation-through-umus-container.md), [ADR-0010](adr/0010-proton-builds-downloaded-by-slatty.md)) |
 | Other stores | Steam read from its files and played through its client, Slatty's installed games written into its shortcuts while it is closed; GOG never told of other stores' games ([ADR-0013](adr/0013-steam-read-from-its-files-played-through-its-client.md), [ADR-0014](adr/0014-gog-never-told-of-other-stores-games.md), [ADR-0034](adr/0034-what-slatty-is-to-become.md)) |
@@ -208,7 +208,6 @@ Each is decided by an ADR at the stage where it becomes necessary, not earlier.
 
 | Topic | Candidates | Decide at |
 |---|---|---|
-| How stored formats evolve: a version in each file, what an older build does with a newer one, going back | — | M5.2, during the pause ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)) |
 | Windows toolchain | MinGW (now), Microsoft's MSVC | Stage 3, if the MinGW build shows a problem MSVC has not |
 | What GOG Galaxy on Linux changes in the order of stages | A short review once its beta opens | When its beta opens |
 | Where each part of `slatty-app` goes, but the long operations, which go to the core ([ADR-0038](adr/0038-long-operations-owned-by-the-core.md)) | Pure models, signals | Stage 5's start |

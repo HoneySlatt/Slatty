@@ -51,9 +51,10 @@ repository, which can be a little after it was taken.
 | [0035](0035-slattys-emblem.md) | Slatty's emblem: its author keeps its rights; in the program at Stage 5 | Accepted |
 | [0036](0036-slattys-bar-against-the-market.md) | Slatty's bar set against the market: rivals on the moments of play, a lead by family, features added | Accepted; amends 0009, 0018, 0023, 0024, 0030 and 0034 |
 | [0037](0037-core-dumps-kept-off.md) | Core dumps kept off for Slatty and the programs it starts, on Linux | Accepted |
-| [0038](0038-long-operations-owned-by-the-core.md) | Long operations owned by the core; the interface's state free of any framework | Accepted; supersedes 0019; amends 0034 (where the downloads' rules live) |
+| [0038](0038-long-operations-owned-by-the-core.md) | Long operations owned by the core; the interface's state free of any framework | Accepted; supersedes 0019; amends 0034 (where the downloads' rules live); amended by 0045 |
 | [0039](0039-rust-toolchain-review-at-resumption.md) | Rust toolchain review at resumption | Accepted |
 | [0040](0040-secrets-in-files-when-chosen.md) | Secrets in files of their own, when the person chooses it | Accepted; amends 0004 |
 | [0041](0041-data-fixes-and-a-watch-during-the-pause.md) | Data fixes and a watch for new versions during the pause; the foundations first at Stage 5 | Accepted; amends 0025 and 0030 (four milestones during the pause); amended by 0044 |
 | [0043](0043-a-new-machine-for-the-high-tier.md) | A new machine for the high tier; the old figures kept as history | Accepted; amends 0024 (the high tier's machine) and 0031 (Iced measured again before the port) |
 | [0044](0044-launch-environment.md) | Global and per-game launch variables during the pause | Accepted. Amends 0030 and 0041 for this editor only. |
+| [0045](0045-how-stored-formats-evolve.md) | How stored formats evolve: a format in each kept file, a newer one read without being rewritten, the database copied before migrating | Accepted; amends 0038 (the database's copy before every migration, and where it is kept) |
