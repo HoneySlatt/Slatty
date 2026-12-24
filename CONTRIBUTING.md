@@ -125,6 +125,20 @@ that depend on it call them. 1.1.6 is out, not yet taken. Image
 decoding is limited to the formats Slatty shows (JPEG, PNG, WebP, GIF, BMP), so fewer
 decoders face downloaded files.
 
+New versions of Rust, the crates and the flake's inputs are told once a month, on the 1st, in the
+issue *New versions of Rust, the crates and the flake's inputs*, assigned to the repository's owner
+([ADR-0047](docs/adr/0047-a-monthly-report-of-new-versions.md)). The report changes nothing: an
+update is a change of its own, checked as any other. `gh workflow run new-versions.yml` brings the
+issue up to date at once, and the script it runs prints the report without touching it:
+
+```sh
+nix develop --no-update-lock-file --command scripts/new-versions.sh
+```
+
+No comment in the issue on the 1st means that the run failed, or that GitHub turned the monthly run
+off, as it does the weekly CI run after 60 days without activity: the Actions tab tells which, and
+turns it back on.
+
 ## Code style
 
 - Code, comments, documentation and commit messages are in English.

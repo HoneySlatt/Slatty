@@ -59,3 +59,4 @@ repository, which can be a little after it was taken.
 | [0044](0044-launch-environment.md) | Global and per-game launch variables during the pause | Accepted. Amends 0030 and 0041 for this editor only. |
 | [0045](0045-how-stored-formats-evolve.md) | How stored formats evolve: a format in each kept file, a newer one read without being rewritten, the database copied before migrating | Accepted; amends 0038 (the database's copy before every migration, and where it is kept) |
 | [0046](0046-game-files-the-person-changed.md) | A game file the person changed is copied before it is replaced, and never deleted by an uninstall | Accepted |
+| [0047](0047-a-monthly-report-of-new-versions.md) | A monthly report of new versions, by a script of Slatty's own, in one GitHub issue | Accepted |

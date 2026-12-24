@@ -12,10 +12,13 @@ removed when it is paid; the current stage's plan is in [PLAN.md](PLAN.md).
   time, dates from GOG, Epic and Steam, the local time shown); it is to be replaced by `jiff` or
   `time` at the resumption (Stage 5), a decision for then
   ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)).
-- **Nothing tells of new versions** of Rust, the crates or the flake's inputs: the weekly CI run
-  reports security advisories only. The workspace declares Rust 1.90 while 1.100 is out
-  ([ADR-0039](adr/0039-rust-toolchain-review-at-resumption.md)). Paid by
-  [M5.4](PLAN.md#m54--a-watch-for-new-versions).
+- **The toolchain is behind**: the workspace declares Rust 1.90 and the flake gives 1.98.1, while
+  1.100 is out; to be reviewed at the resumption (Stage 5,
+  [ADR-0039](adr/0039-rust-toolchain-review-at-resumption.md)).
+- **`comet_does_not_outlive_the_launcher` fails when the tests ignore SIGINT**, as a script's
+  background job (`&`) does: the program it starts inherits that and survives. Whether Comet
+  itself would, started by a Slatty in that state, is not checked. To be looked at with the next
+  change to `core/src/comet.rs`.
 - **Not checked for real**: the couch mode on a Steam Deck (Stage 6) and on a television; emulated
   games in each emulator; the rest is listed in [compatibility.md](compatibility.md).
 - **The lowest hardware tier and the Steam Deck are not measured**

@@ -1,0 +1,73 @@
+# Tells of new versions of Rust, of the crates and of the flake's inputs, once a month (ADR-0047).
+# scripts/new-versions.sh writes the report; it goes into one issue, kept up to date, assigned to
+# the repository's owner so that GitHub notifies them. It only informs: no branch, no pull request,
+# no lock file changed. Actions are pinned to commit SHAs, with the release they correspond to in a
+# comment.
+name: New versions
+
+# Two runs at once could each open an issue.
+concurrency:
+  group: new-versions
+
+on:
+  # The 1st of each month at 07:23 UTC, off the hour that every scheduled workflow picks. GitHub
+  # turns this off after 60 days without activity on a public repository; a click in the Actions
+  # tab turns it back on.
+  schedule:
+    - cron: "23 7 1 * *"
+  # By hand: `gh workflow run new-versions.yml`, or the Actions tab.
+  workflow_dispatch:
+
+# Each job asks for what it needs.
+permissions: {}
+
+jobs:
+  # Runs the tools it downloads with a token that can only read.
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      report: ${{ steps.report.outputs.report }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - id: report
+        run: |
+          report=$(nix develop --no-update-lock-file --command scripts/new-versions.sh)
+          echo "$report" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "report<<END_OF_REPORT"
+            echo "$report"
+            echo "END_OF_REPORT"
+          } >> "$GITHUB_OUTPUT"
+
+  # Holds the only right to write, to issues, and runs nothing but GitHub's own command line.
+  issue:
+    needs: report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPORT: ${{ needs.report.outputs.report }}
+          TITLE: New versions of Rust, the crates and the flake's inputs
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # The open issue this workflow made; anyone can open one with the same title. Once it is
+          # closed, the next report opens another.
+          number=$(gh api --method GET "repos/$GH_REPO/issues" -f state=open \
+            -f creator='github-actions[bot]' -f per_page=100 \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          if [ -z "$number" ]; then
+            gh issue create --title "$TITLE" --assignee "$GITHUB_REPOSITORY_OWNER" --body "$REPORT"
+          else
+            # Assigned again: the run that made the issue may have failed before assigning it.
+            gh issue edit "$number" --body "$REPORT" --add-assignee "$GITHUB_REPOSITORY_OWNER"
+            # A changed description notifies nobody; a comment does.
+            gh issue comment "$number" --body "$(head -n 1 <<< "$REPORT") ([run]($RUN))"
+          fi
