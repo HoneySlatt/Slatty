@@ -110,8 +110,8 @@ impl App {
         let uninstall = if view.is_some_and(|v| v.confirm_uninstall && !v.busy) {
             column![
                 note(
-                    "Only files installed by Slatty are deleted; anything else in the \
-                     folder is kept. The Wine prefix holds most local saves."
+                    "Only files installed by Slatty and not changed since are deleted; \
+                     anything else in the folder is kept. The Wine prefix holds most local saves."
                 ),
                 choice(
                     "Uninstall, keep the prefix",

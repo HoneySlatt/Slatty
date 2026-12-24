@@ -93,6 +93,31 @@ fn an_update_shows_its_progress_and_can_be_paused() {
     assert!(ui.find("Pause").is_err());
 }
 
+/// Copies made of the person's files are told of also when the operation then stopped: the notice
+/// stays when its result comes.
+#[test]
+fn the_copies_of_an_operation_that_stopped_are_told() {
+    let mut app = library_app();
+    open(&mut app, "3", Some(Panel::Manage));
+    let _ = app.update(Message::Maintenance(MaintenanceMsg::Copied(
+        "3".into(),
+        slatty_core::installer::Copies {
+            folder: "/backups/[FAKE]".into(),
+            files: vec!["a.pak".into(), "b.pak".into()],
+        },
+    )));
+    let _ = app.update(Message::Maintenance(MaintenanceMsg::Checked(
+        "3".into(),
+        true,
+        Err(None),
+    )));
+    let mut ui = render(&app);
+    let told = "[FAKE] Game 3: 2 file(s) you may have changed or added were copied first to \
+                /backups/[FAKE].";
+    assert!(ui.find(told).is_ok());
+    assert!(ui.find("Stopped.").is_ok());
+}
+
 #[test]
 fn game_settings_panel_applies_dlc_changes_only_when_something_changed() {
     use crate::maintenance::ContentInfo;

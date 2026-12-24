@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use futures::StreamExt;
@@ -15,10 +16,11 @@ use reqwest::Client;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
+use super::download::{Begin, enough, nothing_first};
 use super::zip::{self, ZipEntry};
 use super::{
-    Checked, Progress, RecordedFile, leads_inside, refuse_outside, safe_relative, synced,
-    synced_on_write,
+    Checked, Keeper, Progress, RecordedFile, Seen, leads_inside, refuse_outside, safe_relative,
+    synced, synced_on_write,
 };
 use crate::auth::Tokens;
 use crate::error::{Error, Result};
@@ -478,6 +480,14 @@ impl LinuxSet {
         self.files.iter().map(|f| f.entry.size).sum()
     }
 
+    /// Where its files and links go.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.files
+            .iter()
+            .chain(&self.links)
+            .map(|f| f.path.as_path())
+    }
+
     pub fn recorded_files(&self) -> Vec<RecordedFile> {
         self.files
             .iter()
@@ -485,6 +495,7 @@ impl LinuxSet {
             .map(|f| RecordedFile {
                 path: f.path.to_string_lossy().into_owned(),
                 size: f.entry.size,
+                modified: None,
             })
             .collect()
     }
@@ -510,7 +521,9 @@ impl<S: Source> LinuxDownload<'_, S> {
         }
         crate::paths::ensure_dir(partial)?;
         self.check_space(set, partial)?;
-        let (_, skipped) = self.fill(set, partial, true, true, &|| Ok(())).await?;
+        let (_, skipped) = self
+            .fill(set, partial, true, true, None, &nothing_first)
+            .await?;
         std::fs::rename(partial, target).map_err(|e| {
             Error::io(
                 format!("publish {} as {}", partial.display(), target.display()),
@@ -521,32 +534,70 @@ impl<S: Source> LinuxDownload<'_, S> {
         Ok(skipped)
     }
 
-    /// Checks an installed game in place; with `repair`, downloads only the bad files again.
+    /// Checks a folder Slatty alone writes (a partial one) in place; with `repair`, downloads the
+    /// bad files again. An installed game's goes through `check_game`.
     pub async fn check_installed(
         &self,
         set: &LinuxSet,
         dir: &Path,
         repair: bool,
     ) -> Result<Checked> {
-        if repair {
-            return self.replace_bad(set, dir, &|| Ok(())).await;
+        self.check_game(set, dir, repair, None).await
+    }
+
+    /// Checks an installed game in place, its right files noted by `keeper`; with `repair`,
+    /// downloads the bad ones again, those the person changed copied first.
+    pub(crate) async fn check_game(
+        &self,
+        set: &LinuxSet,
+        dir: &Path,
+        repair: bool,
+        keeper: Option<&Arc<Keeper>>,
+    ) -> Result<Checked> {
+        if !repair {
+            let (checked, _) = self
+                .fill(set, dir, false, false, keeper, &nothing_first)
+                .await?;
+            return Ok(checked);
         }
-        Ok(self.fill(set, dir, false, false, &|| Ok(())).await?.0)
+        if let Some(keeper) = keeper {
+            // As in `Download::check_game`: all are readable, and the copies of those surely
+            // replaced have room.
+            keeper.readable(set.files.iter().map(|f| f.path.clone()).collect())?;
+            let there = |f: &LinuxFile| Seen::of_file(&dir.join(&f.path));
+            let resized = |f: &&LinuxFile| there(f).is_some_and(|s| s.size != f.entry.size);
+            let replaced = set
+                .files
+                .iter()
+                .filter(resized)
+                .chain(set.links.iter().filter(|f| there(f).is_some()))
+                .map(|f| f.path.clone())
+                .collect();
+            keeper.ready(replaced, self.needed(set, dir), self.free_space)?;
+        }
+        self.replace_bad(set, dir, keeper, &nothing_first).await
     }
 
     /// Checks an installed game in place and downloads its bad files again, calling `begin`
-    /// before each file or link is changed and each missing folder made.
+    /// before each file is downloaded, each link changed and each missing folder made. `keeper`
+    /// copies the bad files and links the person changed, right before each is replaced.
     pub(crate) async fn replace_bad(
         &self,
         set: &LinuxSet,
         dir: &Path,
-        begin: &(dyn Fn() -> Result<()> + Sync),
+        keeper: Option<&Arc<Keeper>>,
+        begin: &Begin<'_>,
     ) -> Result<Checked> {
         self.check_space(set, dir)?;
-        Ok(self.fill(set, dir, true, false, begin).await?.0)
+        Ok(self.fill(set, dir, true, false, keeper, begin).await?.0)
     }
 
     pub(crate) fn check_space(&self, set: &LinuxSet, dir: &Path) -> Result<()> {
+        enough("", self.needed(set, dir), (self.free_space)(dir)?)
+    }
+
+    /// As `Download::needed`.
+    pub(crate) fn needed(&self, set: &LinuxSet, dir: &Path) -> u64 {
         let present: u64 = set
             .files
             .iter()
@@ -557,28 +608,20 @@ impl<S: Source> LinuxDownload<'_, S> {
             })
             .map(|m| m.len())
             .sum();
-        let needed = set.disk_size().saturating_sub(present);
-        let free = (self.free_space)(dir)?;
-        if needed + needed / 50 > free {
-            return Err(Error::Refused(format!(
-                "not enough disk space: {} needed, {} free",
-                crate::units::size(needed),
-                crate::units::size(free)
-            )));
-        }
-        Ok(())
+        set.disk_size().saturating_sub(present)
     }
 
-    /// With `download`, `begin` is called before each file or link is changed and each missing
-    /// folder made. With `resumed`, `dir` is a partial folder: a file synced there is taken on its
-    /// size.
+    /// With `download`, `begin` is called before each file is downloaded, each link changed and
+    /// each missing folder made. With `resumed`, `dir` is a partial folder: a file synced there is
+    /// taken on its size.
     async fn fill(
         &self,
         set: &LinuxSet,
         dir: &Path,
         download: bool,
         resumed: bool,
-        begin: &(dyn Fn() -> Result<()> + Sync),
+        keeper: Option<&Arc<Keeper>>,
+        begin: &Begin<'_>,
     ) -> Result<(Checked, usize)> {
         let bad = std::sync::Mutex::new(Vec::new());
         let total = Progress {
@@ -600,36 +643,59 @@ impl<S: Source> LinuxDownload<'_, S> {
         report(0, 0);
         let network = &network;
         let first_error: std::sync::Mutex<Option<Error>> = std::sync::Mutex::new(None);
-        // On a full disk the other files would fail too, once downloaded.
-        let full = AtomicBool::new(false);
+        // On a full disk the other files would fail too, once downloaded; a file of the person's
+        // that cannot be copied stops them as well (ADR-0046), and so does `begin`.
+        let stopped = AtomicBool::new(false);
         futures::stream::iter(0..set.files.len())
             .for_each_concurrent(FILE_CONCURRENCY, |i| {
                 let file = &set.files[i];
                 let dest = dir.join(&file.path);
-                let (bad, first_error, full) = (&bad, &first_error, &full);
+                let (bad, first_error, stopped) = (&bad, &first_error, &stopped);
                 async move {
                     if self.cancel.is_cancelled() {
                         first_error.lock().unwrap().get_or_insert(Error::Cancelled);
                         return;
                     }
-                    if full.load(Ordering::Relaxed) {
+                    if stopped.load(Ordering::Relaxed) {
                         return;
                     }
                     let result = async {
+                        let seen = Seen::of_file(&dest);
                         let verified = (resumed && synced(&dest, file.entry.size)) || {
                             let (dest, entry) = (dest.clone(), file.entry.clone());
                             fsutil::in_background(move || verify_file(&dest, &entry)).await?
                         };
                         if verified {
+                            if let Some(keeper) = keeper {
+                                keeper.note(&file.path, seen);
+                            }
                             report(1, file.entry.size);
                             return Ok(());
                         }
                         bad.lock().unwrap().push(file.path.clone());
                         if download {
                             refuse_outside(dir, &dest)?;
-                            begin()?;
-                            self.download_file(&dest, file, &|n| report(0, n), network)
+                            // Paused while the file was read: nothing changes for it.
+                            if self.cancel.is_cancelled() {
+                                return Err(Error::Cancelled);
+                            }
+                            let begun = begin().await;
+                            begun.inspect_err(|_| stopped.store(true, Ordering::Relaxed))?;
+                            let tmp = self
+                                .download_file(&dest, file, &|n| report(0, n), network)
                                 .await?;
+                            if let Some(keeper) = keeper {
+                                let kept = keeper.keep_in_background(&file.path).await;
+                                kept.inspect_err(|_| {
+                                    stopped.store(true, Ordering::Relaxed);
+                                    let _ = std::fs::remove_file(&tmp);
+                                })?;
+                            }
+                            std::fs::rename(&tmp, &dest)
+                                .map_err(|e| Error::io(format!("rename {}", tmp.display()), e))?;
+                            if let Some(keeper) = keeper {
+                                keeper.note_written(&file.path);
+                            }
                         }
                         report(1, if download { 0 } else { file.entry.size });
                         Ok::<(), Error>(())
@@ -637,7 +703,7 @@ impl<S: Source> LinuxDownload<'_, S> {
                     .await;
                     if let Err(e) = result {
                         if e.is_disk_full() {
-                            full.store(true, Ordering::Relaxed);
+                            stopped.store(true, Ordering::Relaxed);
                         }
                         first_error.lock().unwrap().get_or_insert(e);
                     }
@@ -652,10 +718,14 @@ impl<S: Source> LinuxDownload<'_, S> {
             if self.cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            match self.place_link(dir, link, download, begin).await? {
+            match self.place_link(dir, link, download, keeper, begin).await? {
                 LinkState::Right => {}
                 LinkState::Wrong => bad.lock().unwrap().push(link.path.clone()),
                 LinkState::Outside => skipped += 1,
+                LinkState::Removed => {
+                    bad.lock().unwrap().push(link.path.clone());
+                    skipped += 1;
+                }
             }
         }
         // Checked again once all are made: a link can lead out through another one, whatever its
@@ -667,11 +737,17 @@ impl<S: Source> LinuxDownload<'_, S> {
             };
             if !leads_inside(dir, &dest.parent().unwrap_or(dir).join(&target)) {
                 if download {
-                    begin()?;
+                    begin().await?;
+                    if let Some(keeper) = keeper {
+                        keeper.keep_in_background(&link.path).await?;
+                    }
                     std::fs::remove_file(&dest)
                         .map_err(|e| Error::io(format!("delete {}", dest.display()), e))?;
                 }
-                bad.lock().unwrap().retain(|p| *p != link.path);
+                // Not one to repair, unless something of the person's went for it.
+                if !keeper.is_some_and(|k| k.has_copied(&link.path)) {
+                    bad.lock().unwrap().retain(|p| *p != link.path);
+                }
                 skipped += 1;
             }
         }
@@ -681,7 +757,7 @@ impl<S: Source> LinuxDownload<'_, S> {
                 let d = dir.join(d);
                 refuse_outside(dir, &d)?;
                 if !d.is_dir() {
-                    begin()?;
+                    begin().await?;
                 }
                 crate::paths::ensure_dir(&d)?;
             }
@@ -694,19 +770,21 @@ impl<S: Source> LinuxDownload<'_, S> {
             Checked {
                 bad,
                 reused_bytes: 0,
+                copies: keeper.and_then(|k| k.copies()),
             },
             skipped,
         ))
     }
 
-    /// Checks a symbolic link and, with `download`, makes it right, calling `begin` before. A link
-    /// out of the game folder is never made.
+    /// Checks a symbolic link and, with `download`, makes it right, calling `begin` before, what
+    /// the person put there copied by `keeper` first. A link out of the game folder is never made.
     async fn place_link(
         &self,
         dir: &Path,
         link: &LinuxFile,
         download: bool,
-        begin: &(dyn Fn() -> Result<()> + Sync),
+        keeper: Option<&Arc<Keeper>>,
+        begin: &Begin<'_>,
     ) -> Result<LinkState> {
         let raw = self.read_data(link).await?;
         let target = PathBuf::from(String::from_utf8_lossy(&raw).into_owned());
@@ -717,19 +795,30 @@ impl<S: Source> LinuxDownload<'_, S> {
         if !stays_inside(&link.path, &target) {
             // Nor is an older copy of it kept.
             if download && std::fs::read_link(&dest).is_ok() {
-                begin()?;
+                begin().await?;
+                if let Some(keeper) = keeper {
+                    keeper.keep_in_background(&link.path).await?;
+                }
                 std::fs::remove_file(&dest)
                     .map_err(|e| Error::io(format!("delete {}", dest.display()), e))?;
+                return Ok(LinkState::Removed);
             }
             return Ok(LinkState::Outside);
         }
+        let seen = Seen::of(&dest);
         if std::fs::read_link(&dest).is_ok_and(|t| t == target) {
+            if let Some(keeper) = keeper {
+                keeper.note(&link.path, seen);
+            }
             return Ok(LinkState::Right);
         }
         if download {
-            begin()?;
+            begin().await?;
             if let Some(parent) = dest.parent() {
                 crate::paths::ensure_dir(parent)?;
+            }
+            if let Some(keeper) = keeper {
+                keeper.keep_in_background(&link.path).await?;
             }
             if std::fs::symlink_metadata(&dest).is_ok_and(|m| !m.is_dir()) {
                 std::fs::remove_file(&dest)
@@ -737,6 +826,9 @@ impl<S: Source> LinuxDownload<'_, S> {
             }
             crate::platform::symlink(&target, &dest)
                 .map_err(|e| Error::io(format!("link {}", dest.display()), e))?;
+            if let Some(keeper) = keeper {
+                keeper.note_written(&link.path);
+            }
         }
         Ok(LinkState::Wrong)
     }
@@ -773,15 +865,15 @@ impl<S: Source> LinuxDownload<'_, S> {
         Ok(out)
     }
 
-    /// Writes `file` at `dest` atomically, trying again when the connection fails on the way.
-    /// `network` counts the bytes received.
+    /// Writes `file` beside `dest`, ready to be renamed over it, trying again when the connection
+    /// fails on the way; returns where. `network` counts the bytes received.
     async fn download_file(
         &self,
         dest: &Path,
         file: &LinuxFile,
         on_bytes: &(dyn Fn(u64) + Sync),
         network: &AtomicU64,
-    ) -> Result<()> {
+    ) -> Result<PathBuf> {
         if let Some(parent) = dest.parent() {
             crate::paths::ensure_dir(parent)?;
         }
@@ -828,7 +920,7 @@ impl<S: Source> LinuxDownload<'_, S> {
             0o644
         };
         let _ = crate::platform::set_mode(&tmp, mode);
-        std::fs::rename(&tmp, dest).map_err(|e| Error::io(format!("rename {}", tmp.display()), e))
+        Ok(tmp)
     }
 
     /// Writes `file` into `out`, the staging file at `tmp`.
@@ -937,8 +1029,12 @@ impl<S: Source> LinuxDownload<'_, S> {
 
 enum LinkState {
     Right,
+    /// Missing or another, and made right when downloading.
     Wrong,
+    /// It leads out of the game's folder: never made.
     Outside,
+    /// It leads out of the game's folder, and one that was there was deleted.
+    Removed,
 }
 
 /// Whether a link at `path` (relative to the game folder) pointing to `target` stays inside it.

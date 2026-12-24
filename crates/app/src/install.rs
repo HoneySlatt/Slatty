@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::maintenance::MaintenanceMsg;
 use crate::notify::Kind;
 use crate::settings::ProtonChoice;
-use crate::work::progress_stream;
+use crate::work::{Told, progress_stream};
 use crate::{App, CloudRequest, Core, Message, err};
 
 #[derive(Debug, Clone)]
@@ -868,10 +868,10 @@ fn install_stream(
     progress_stream(
         async move |throttle| {
             let result = async {
-                let emit = move |e| {
-                    if let InstallEvent::Progress(p) = e {
-                        throttle.report(p);
-                    }
+                let emit = move |e| match e {
+                    InstallEvent::Progress(p) => throttle.report(Told::Progress(p)),
+                    InstallEvent::Copied(copies) => throttle.report_now(Told::Copied(copies)),
+                    _ => {}
                 };
                 if slatty_core::store::epic_app(&req.game_id).is_some() {
                     use slatty_core::epic;
@@ -902,7 +902,12 @@ fn install_stream(
             });
             Message::Install(InstallMsg::Done(game_id, result))
         },
-        move |p| Message::Install(InstallMsg::Progress(id.clone(), p)),
+        move |told| match told {
+            Told::Progress(p) => Message::Install(InstallMsg::Progress(id.clone(), p)),
+            Told::Copied(copies) => {
+                Message::Maintenance(MaintenanceMsg::Copied(id.clone(), copies))
+            }
+        },
     )
 }
 

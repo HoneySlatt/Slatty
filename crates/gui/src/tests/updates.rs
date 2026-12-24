@@ -37,6 +37,7 @@ fn a_game_busy_or_updated_elsewhere_is_passed_over_without_an_error() {
         dlcs: Vec::new(),
         setup_build: None,
         setup_failures: 0,
+        examined: true,
         files: Vec::new(),
     };
     record.save(&dirs, "5").unwrap();

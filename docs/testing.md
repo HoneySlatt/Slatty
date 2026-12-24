@@ -17,8 +17,14 @@ made-up ids, throwaway folders named after the process id):
   corrupted chunks, tampered files, unsafe manifest paths, cancellation, disk space, existing
   destinations, repair, binary patches, reuse of unchanged or moved chunks. Against an in-memory
   CDN and fake Linux installers.
-- **Uninstall and removal:** only recorded files are deleted, foreign prefixes kept, a refusal never
-  leaves a half-done uninstall; games added by hand keep their files.
+- **Uninstall and removal:** only recorded files are deleted, those changed since and foreign
+  prefixes kept, a refusal never leaves a half-done uninstall; games added by hand keep their files.
+- **Files the person changed** (the `tests/changed.rs` files): copied right before a repair or an
+  update replaces or deletes them (Windows, Linux and Epic builds, GOG's binary patches), also when
+  changed meanwhile, and told of when it stops; not replaced when the copy fails; a game whose files
+  were never noted compared with its builds first; an install record of a newer format read without
+  being rewritten, or refused. An Epic update is tested whole. GOG's (`maintenance::reconfigure`)
+  asks GOG itself for its plan, which has no fake: each of its steps is tested, not their sequence.
 - **Running games:** launch commands, the isolation environment and its refusals, the session
   supervisor with detached processes and `setsid` double forks (real processes), Comet's unlocks
   read from its database. A fake native game reports the variables it received after a global
@@ -108,6 +114,10 @@ SLATTY_BENCH_ARCHIVE=<archive.tar.gz or .tar.xz> TMPDIR=$HOME/.cache \
 
 # Verifying a large file listed in 1 MiB chunks, as GOG lists them
 SLATTY_BENCH_FILE=<file> cargo test --release -p slatty-core verifying_a_large_file -- --ignored --nocapture
+
+# Reading the install records of 100 games of 2,000 files, as each start of the window does, with
+# and without the state of their files, and comparing 20,000 files with their record
+cargo test --release -p slatty-core reading_the_state_of_installed_files -- --ignored --nocapture
 
 # A download that keeps arriving for minutes is not cut off (local server, over two minutes)
 cargo test -p slatty-core a_long_download_is_not_cut_off -- --ignored
@@ -329,7 +339,9 @@ Settings → Privacy for steps 4 and 6 (the command line has no switch for it).
    second or two (a desktop notification while the game is in front), the end of the session must
    report it without a second notification, and it must appear on the GOG profile.
 7. **Maintenance:** `slatty verify <id>`. Damage a file, then `slatty verify <id> --repair`. Finally
-   `slatty uninstall <id>`: files added to the game folder must remain.
+   `slatty uninstall <id>`: files added to the game folder must remain. Replace a file with
+   another before the repair, and one before the uninstall: the first must be in the folder the
+   repair names, the second stay in the game folder.
 
 ## Checks on Windows
 

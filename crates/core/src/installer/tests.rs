@@ -3,8 +3,8 @@ use std::io::{Seek, SeekFrom, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
@@ -104,6 +104,12 @@ impl ContentSource for MemoryContent {
         }
         Ok(data)
     }
+}
+
+/// A keeper told of nothing for the game in `game`, its copies beside it.
+fn keeper(game: &Path) -> Arc<Keeper> {
+    let app = game.parent().unwrap().join("app");
+    Keeper::new(&crate::paths::Dirs::under(&app), "1", game, &[]).unwrap()
 }
 
 struct Env {
@@ -803,6 +809,7 @@ async fn update_replaces_changed_files_and_removes_dropped_ones_only() {
         dlcs: vec![],
         setup_build: None,
         setup_failures: 0,
+        examined: true,
         files: recorded_files(&old_set),
     };
 
@@ -832,10 +839,17 @@ async fn update_replaces_changed_files_and_removes_dropped_ones_only() {
         free_space: &free_space,
     };
     let before = env.source.fetched.load(Ordering::SeqCst);
-    let report =
-        crate::maintenance::apply_update(&dl, &new_set, &old_record, &game, &[], &|| Ok(()))
-            .await
-            .unwrap();
+    let report = crate::maintenance::apply_update(
+        &dl,
+        &new_set,
+        &old_record,
+        &game,
+        &[],
+        &keeper(&game),
+        &|| Ok(()),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(
         report.downloaded,
@@ -876,6 +890,7 @@ async fn an_update_without_room_changes_nothing_and_is_not_noted() {
         dlcs: vec![],
         setup_build: None,
         setup_failures: 0,
+        examined: true,
         files: recorded_files(&old_set),
     };
     let items = vec![env.source.file(
@@ -907,7 +922,8 @@ async fn an_update_without_room_changes_nothing_and_is_not_noted() {
                 progress: &|_| {},
                 free_space: &free_space,
             };
-            crate::maintenance::apply_update(&dl, set, record, game, &[], begin).await
+            crate::maintenance::apply_update(&dl, set, record, game, &[], &keeper(game), begin)
+                .await
         }
     };
 
@@ -942,6 +958,7 @@ async fn an_update_paused_before_any_file_changed_is_not_noted() {
         dlcs: vec![],
         setup_build: None,
         setup_failures: 0,
+        examined: true,
         files: recorded_files(&set),
     };
     let begun = AtomicUsize::new(0);
@@ -965,7 +982,8 @@ async fn an_update_paused_before_any_file_changed_is_not_noted() {
                 progress: &progress,
                 free_space: &free_space,
             };
-            crate::maintenance::apply_update(&dl, set, record, game, &[], begin).await
+            crate::maintenance::apply_update(&dl, set, record, game, &[], &keeper(game), begin)
+                .await
         }
     };
 
@@ -993,6 +1011,7 @@ async fn an_update_turns_a_file_into_a_folder_and_back() {
     files.push(RecordedFile {
         path: "Movies".into(),
         size: 16,
+        modified: None,
     });
     let record = |files| InstallRecord {
         build_id: "b1".into(),
@@ -1002,6 +1021,7 @@ async fn an_update_turns_a_file_into_a_folder_and_back() {
         dlcs: vec![],
         setup_build: None,
         setup_failures: 0,
+        examined: true,
         files,
     };
     let exe = env
@@ -1032,10 +1052,17 @@ async fn an_update_turns_a_file_into_a_folder_and_back() {
     };
 
     let folder = set_of("folder").await;
-    let report =
-        crate::maintenance::apply_update(&dl, &folder, &record(files), &game, &[], &|| Ok(()))
-            .await
-            .unwrap();
+    let report = crate::maintenance::apply_update(
+        &dl,
+        &folder,
+        &record(files),
+        &game,
+        &[],
+        &keeper(&game),
+        &|| Ok(()),
+    )
+    .await
+    .unwrap();
     assert!(report.removed.contains(&PathBuf::from("Movies")));
     assert_eq!(
         std::fs::read(game.join("Movies/intro.bik")).unwrap(),
@@ -1049,6 +1076,7 @@ async fn an_update_turns_a_file_into_a_folder_and_back() {
         &record(recorded_files(&folder)),
         &game,
         &[],
+        &keeper(&game),
         &|| Ok(()),
     )
     .await
@@ -1073,6 +1101,7 @@ async fn an_update_makes_a_folder_where_a_file_it_drops_was() {
     files.push(RecordedFile {
         path: "Screens".into(),
         size: 15,
+        modified: None,
     });
     let record = InstallRecord {
         build_id: "b1".into(),
@@ -1082,6 +1111,7 @@ async fn an_update_makes_a_folder_where_a_file_it_drops_was() {
         dlcs: vec![],
         setup_build: None,
         setup_failures: 0,
+        examined: true,
         files,
     };
     let mut items = env.source.manifests["m1"].clone();
@@ -1101,9 +1131,17 @@ async fn an_update_makes_a_folder_where_a_file_it_drops_was() {
         progress: &|_| {},
         free_space: &free_space,
     };
-    let report = crate::maintenance::apply_update(&dl, &set, &record, &game, &[], &|| Ok(()))
-        .await
-        .unwrap();
+    let report = crate::maintenance::apply_update(
+        &dl,
+        &set,
+        &record,
+        &game,
+        &[],
+        &keeper(&game),
+        &|| Ok(()),
+    )
+    .await
+    .unwrap();
     assert!(report.downloaded.is_empty());
     assert_eq!(report.removed, [PathBuf::from("Screens")]);
     assert!(game.join("Screens").is_dir());
@@ -1173,6 +1211,7 @@ async fn dlc_files_come_from_their_product_and_removing_the_dlc_deletes_only_the
         dlcs: vec!["2".into()],
         setup_build: None,
         setup_failures: 0,
+        examined: true,
         files: recorded_files(&with_dlc),
     };
     let base_only = collect_files(&env.source, &[base]).await.unwrap();
@@ -1183,9 +1222,17 @@ async fn dlc_files_come_from_their_product_and_removing_the_dlc_deletes_only_the
         progress: &|_| {},
         free_space: &free_space,
     };
-    let report = crate::maintenance::apply_update(&dl, &base_only, &record, &game, &[], &|| Ok(()))
-        .await
-        .unwrap();
+    let report = crate::maintenance::apply_update(
+        &dl,
+        &base_only,
+        &record,
+        &game,
+        &[],
+        &keeper(&game),
+        &|| Ok(()),
+    )
+    .await
+    .unwrap();
     assert!(report.downloaded.is_empty());
     assert_eq!(
         report.removed,
@@ -1656,6 +1703,7 @@ fn a_game_id_unsafe_in_a_file_name_is_never_used() {
             dlcs: vec![],
             setup_build: None,
             setup_failures: 0,
+            examined: true,
             files: vec![],
         }
         .save(&dirs, id),
@@ -1795,3 +1843,180 @@ fn verifying_a_large_file() {
         println!("verify: {:?}", t.elapsed());
     }
 }
+
+/// Installs the fake game and returns it with its files as an install records them.
+async fn installed(env: &Env) -> (PathBuf, FileSet, Vec<RecordedFile>) {
+    env.run(&CancellationToken::new(), PLENTY).await.unwrap();
+    let set = collect_files(&env.source, &env.depots).await.unwrap();
+    let files = keeper(&env.target()).as_written(recorded_files(&set));
+    assert!(files.iter().all(|f| f.modified.is_some()), "{files:?}");
+    (env.target(), set, files)
+}
+
+/// A keeper told of `files`, its copies beside the game.
+fn keeper_of(game: &Path, files: &[RecordedFile]) -> Arc<Keeper> {
+    let app = game.parent().unwrap().join("app");
+    Keeper::new(&crate::paths::Dirs::under(&app), "1", game, files).unwrap()
+}
+
+/// Repairing a GOG game brings back the build's files, the ones the person changed copied first. A
+/// copy that fails (its disk full, here a file in the way) leaves the person's file where it is.
+#[tokio::test]
+async fn repairing_copies_the_files_the_person_changed() {
+    let env = Env::new("repair-changed");
+    let (game, set, files) = installed(&env).await;
+    std::fs::write(game.join("data/level1.pak"), b"[FAKE] mod").unwrap();
+    let free_space = |_: &Path| Ok(PLENTY);
+    let dl = Download {
+        source: &env.source,
+        cancel: CancellationToken::new(),
+        progress: &|_| {},
+        free_space: &free_space,
+    };
+    let backups = game.parent().unwrap().join("app");
+    let keeper = keeper_of(&game, &files);
+    std::fs::write(&backups, b"in the way").unwrap();
+    assert!(
+        dl.check_game(&set, &game, true, Some(&keeper))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        std::fs::read(game.join("data/level1.pak")).unwrap(),
+        b"[FAKE] mod"
+    );
+    std::fs::remove_file(&backups).unwrap();
+
+    let checked = dl
+        .check_game(&set, &game, true, Some(&keeper))
+        .await
+        .unwrap();
+    let copies = checked.copies.unwrap();
+    assert_eq!(copies.files, [PathBuf::from("data/level1.pak")]);
+    assert_eq!(
+        std::fs::read(copies.folder.join("data/level1.pak")).unwrap(),
+        b"[FAKE] mod"
+    );
+    assert_eq!(
+        std::fs::read(game.join("data/level1.pak")).unwrap(),
+        b"0123456789abcdefghij"
+    );
+    // The file repaired is Slatty's again: nothing more to copy.
+    let files = keeper.stamped(files);
+    let paths = files.iter().map(|f| PathBuf::from(&f.path)).collect();
+    assert!(keeper_of(&game, &files).unknown(paths).is_empty());
+}
+
+/// An update copies the files the person changed that it replaces or removes, and one they added
+/// where the new build brings its own. What Slatty wrote goes without a copy.
+#[tokio::test]
+async fn an_update_copies_the_files_the_person_changed() {
+    let mut env = Env::new("update-changed");
+    let (game, _, files) = installed(&env).await;
+    std::fs::write(game.join("goggame-1.info"), b"[FAKE] mine").unwrap();
+    std::fs::write(game.join("data/level2.pak"), b"[FAKE] added").unwrap();
+    let items = vec![
+        env.source
+            .file("Game.exe", b"[FAKE] executable bytes", &["executable"]),
+        env.source
+            .file("data\\level1.pak", b"0123456789 version two", &[]),
+        env.source.file("data\\level2.pak", b"brand new level", &[]),
+    ];
+    env.source.manifests.insert("m2".into(), items);
+    let depots = vec![Depot {
+        manifest: "m2".into(),
+        ..env.depots[0].clone()
+    }];
+    let set = collect_files(&env.source, &depots).await.unwrap();
+    let record = InstallRecord {
+        build_id: "b1".into(),
+        version: "1.0".into(),
+        language: "en-US".into(),
+        path: Some(game.clone()),
+        dlcs: vec![],
+        setup_build: None,
+        setup_failures: 0,
+        examined: true,
+        files,
+    };
+    let free_space = |_: &Path| Ok(PLENTY);
+    let dl = Download {
+        source: &env.source,
+        cancel: CancellationToken::new(),
+        progress: &|_| {},
+        free_space: &free_space,
+    };
+    let keeper = keeper_of(&game, &record.files);
+    let report =
+        crate::maintenance::apply_update(&dl, &set, &record, &game, &[], &keeper, &|| Ok(()))
+            .await
+            .unwrap();
+    assert!(!game.join("goggame-1.info").exists());
+    assert_eq!(
+        std::fs::read(game.join("data/level2.pak")).unwrap(),
+        b"brand new level"
+    );
+    let copies = report.copies.unwrap();
+    assert_eq!(
+        copies.files,
+        ["data/level2.pak", "goggame-1.info"].map(PathBuf::from),
+        "not level1.pak, which the person never touched"
+    );
+    assert_eq!(
+        std::fs::read(copies.folder.join("goggame-1.info")).unwrap(),
+        b"[FAKE] mine"
+    );
+    assert_eq!(
+        std::fs::read(copies.folder.join("data/level2.pak")).unwrap(),
+        b"[FAKE] added"
+    );
+}
+
+/// Files nothing tells of (0.2.0 installed them, or their folder was copied without its dates) are
+/// compared with the installed build: only those that differ are the person's.
+#[tokio::test]
+async fn files_never_noted_are_compared_with_the_installed_build() {
+    let env = Env::new("settle");
+    let (game, set, _) = installed(&env).await;
+    std::fs::write(game.join("data/level1.pak"), b"[FAKE] mod").unwrap();
+    let never_noted = recorded_files(&set);
+    let keeper = keeper_of(&game, &never_noted);
+    let paths = never_noted.iter().map(|f| PathBuf::from(&f.path)).collect();
+    let unknown = keeper.unknown(paths);
+    assert_eq!(unknown.len(), 4, "every file");
+    let builds = vec![set.files.iter().cloned().collect()];
+    let last = Mutex::new(Progress::default());
+    let progress = |p| *last.lock().unwrap() = p;
+    keeper
+        .settle(
+            unknown.clone(),
+            builds,
+            verify_file,
+            &CancellationToken::new(),
+            &progress,
+        )
+        .await
+        .unwrap();
+    assert_eq!(last.lock().unwrap().files_done, 4);
+    assert_eq!(
+        keeper.unknown(unknown.clone()),
+        [PathBuf::from("data/level1.pak")]
+    );
+    let noted = keeper.stamped(never_noted);
+    assert_eq!(noted.iter().filter(|f| f.modified.is_none()).count(), 1);
+}
+
+/// Waits until a download was `asked` for and its partial file, at `partial`, is gone: it replaced
+/// the file, or was given up on. For the other downloads of a test about what that one stops.
+#[cfg(unix)]
+pub(super) async fn over(asked: &std::sync::atomic::AtomicBool, partial: &Path) {
+    let started = std::time::Instant::now();
+    while !asked.load(Ordering::SeqCst) || partial.exists() {
+        assert!(started.elapsed().as_secs() < 30, "never over");
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+}
+
+/// What the person changed or added, through whole operations on the fake store.
+#[cfg(unix)]
+mod changed;

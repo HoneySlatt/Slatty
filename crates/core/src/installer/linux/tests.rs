@@ -800,19 +800,19 @@ async fn an_update_notes_itself_only_before_changing_a_file_or_link() {
         let link = std::fs::read_link(target.join("game/lib/libfoo.so")).unwrap();
         let lang = std::fs::read(target.join("game/lang.txt")).unwrap();
         seen.lock().unwrap().push((lang, link));
-        Ok(())
+        nothing_first()
     };
     let first_seen = || {
         std::mem::take(&mut *seen.lock().unwrap())
             .into_iter()
             .next()
     };
-    dl.replace_bad(&set, &target, &begin).await.unwrap();
+    dl.replace_bad(&set, &target, None, &begin).await.unwrap();
     assert_eq!(first_seen(), None, "nothing to change");
 
     std::fs::remove_file(target.join("game/lib/libfoo.so")).unwrap();
     std::os::unix::fs::symlink("elsewhere", target.join("game/lib/libfoo.so")).unwrap();
-    dl.replace_bad(&set, &target, &begin).await.unwrap();
+    dl.replace_bad(&set, &target, None, &begin).await.unwrap();
     assert_eq!(
         first_seen(),
         Some((b"en+dlc".to_vec(), PathBuf::from("elsewhere"))),
@@ -820,7 +820,7 @@ async fn an_update_notes_itself_only_before_changing_a_file_or_link() {
     );
 
     std::fs::write(target.join("game/lang.txt"), b"[FAKE] damaged").unwrap();
-    dl.replace_bad(&set, &target, &begin).await.unwrap();
+    dl.replace_bad(&set, &target, None, &begin).await.unwrap();
     assert_eq!(
         first_seen(),
         Some((b"[FAKE] damaged".to_vec(), PathBuf::from("libfoo.so.1"))),
@@ -940,10 +940,12 @@ async fn a_linux_update_turns_a_file_into_a_folder() {
         dlcs: vec![],
         setup_build: None,
         setup_failures: 0,
+        examined: true,
         files: ["start.sh", "Movies"]
             .map(|path| RecordedFile {
                 path: path.into(),
                 size: 10,
+                modified: None,
             })
             .into(),
     };
@@ -953,9 +955,12 @@ async fn a_linux_update_turns_a_file_into_a_folder() {
         progress: &|_| {},
         free_space: &plenty,
     };
-    let report = crate::maintenance::apply_linux_update(&dl, &set, &old, &game, &|| Ok(()))
-        .await
-        .unwrap();
+    let dirs = Dirs::under(&root.join("app"));
+    let keeper = Keeper::new(&dirs, "1", &game, &[]).unwrap();
+    let report =
+        crate::maintenance::apply_linux_update(&dl, &set, &old, &game, &keeper, &|| Ok(()))
+            .await
+            .unwrap();
     assert_eq!(report.removed, [PathBuf::from("Movies")]);
     assert_eq!(
         std::fs::read(game.join("Movies/intro.bik")).unwrap(),
@@ -963,3 +968,92 @@ async fn a_linux_update_turns_a_file_into_a_folder() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Repairing a Linux game copies the files and the links the person changed before it brings back
+/// the installer's; a link is copied as a link, never what it leads to.
+#[tokio::test]
+async fn repairing_a_linux_game_copies_what_the_person_changed() {
+    let bytes = installer(
+        b"#!/bin/sh\n",
+        &[
+            File {
+                name: "data/noarch/start.sh",
+                data: b"#!/bin/sh\n",
+                mode: 0o100755,
+                deflate: false,
+            },
+            File {
+                name: "data/noarch/lib.so.1",
+                data: b"[FAKE] library",
+                mode: 0o100644,
+                deflate: true,
+            },
+            File {
+                name: "data/noarch/lib.so",
+                data: b"lib.so.1",
+                mode: 0o120777,
+                deflate: false,
+            },
+        ],
+        false,
+    );
+    let source = Fake::new(vec![bytes]);
+    let set = LinuxSet::new(&[Part {
+        installer: installer_of("1"),
+        entries: read_entries(&source, 0).await.unwrap(),
+    }])
+    .unwrap();
+    let root = temp("repair-changed");
+    let game = root.join("Game");
+    let dl = LinuxDownload {
+        source: &source,
+        cancel: CancellationToken::new(),
+        progress: &|_| {},
+        free_space: &plenty,
+    };
+    dl.run(&set, &root.join("partial"), &game).await.unwrap();
+    let dirs = Dirs::under(&root.join("app"));
+    let installed = Keeper::new(&dirs, "1", &game, &[]).unwrap();
+    let files = installed.as_written(set.recorded_files());
+    assert!(files.iter().all(|f| f.modified.is_some()), "{files:?}");
+
+    std::fs::write(game.join("start.sh"), b"#!/bin/sh\n# [FAKE] mod\n").unwrap();
+    std::fs::remove_file(game.join("lib.so")).unwrap();
+    std::os::unix::fs::symlink("/elsewhere/[FAKE]", game.join("lib.so")).unwrap();
+    let keeper = Keeper::new(&dirs, "1", &game, &files).unwrap();
+    let checked = dl
+        .check_game(&set, &game, true, Some(&keeper))
+        .await
+        .unwrap();
+    let copies = checked.copies.unwrap();
+    assert_eq!(copies.files, ["lib.so", "start.sh"].map(PathBuf::from));
+    assert!(copies.folder.starts_with(dirs.data.join("backups/games/1")));
+    assert_eq!(
+        std::fs::read(copies.folder.join("start.sh")).unwrap(),
+        b"#!/bin/sh\n# [FAKE] mod\n"
+    );
+    assert_eq!(
+        std::fs::read_link(copies.folder.join("lib.so")).unwrap(),
+        Path::new("/elsewhere/[FAKE]")
+    );
+    assert_eq!(
+        std::fs::read(game.join("start.sh")).unwrap(),
+        b"#!/bin/sh\n"
+    );
+    assert_eq!(
+        std::fs::read_link(game.join("lib.so")).unwrap(),
+        Path::new("lib.so.1")
+    );
+    // All as the installer's again, and noted so.
+    let files = keeper.stamped(set.recorded_files());
+    let again = Keeper::new(&dirs, "1", &game, &files).unwrap();
+    assert!(
+        again
+            .unknown(set.paths().map(Path::to_path_buf).collect())
+            .is_empty()
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// What the person changed or added, through whole operations on the fake store.
+mod changed;

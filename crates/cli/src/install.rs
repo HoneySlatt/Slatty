@@ -311,6 +311,7 @@ fn print_events() -> impl Fn(InstallEvent) + Send + Sync {
                 );
             }
         }
+        InstallEvent::Copied(copies) => crate::maintenance::print_copies(Some(&copies)),
         InstallEvent::Finished {
             path,
             support_files,

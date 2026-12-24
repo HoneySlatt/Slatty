@@ -86,7 +86,8 @@ against Epic's.
 nothing. **Repair** writes the files found wrong again from that same manifest's chunks, downloaded
 from the CDN the build service names now, as legendary's `install --repair` does
 (`LegendaryCore.prepare_download`: the old manifest, the newest build's base addresses); it assumes
-Epic still serves the chunks of the build installed.
+Epic still serves the chunks of the build installed. A file the person changed is
+copied before it is replaced ([ADR-0046](adr/0046-game-files-the-person-changed.md)).
 
 **Updates** ask the build service for the newest build (label `Live`, the only one Epic offers)
 and compare its `buildVersion` with the one installed. Updating reads the new manifest and

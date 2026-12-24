@@ -36,7 +36,10 @@ pub fn uninstall(ctx: &Ctx, args: UninstallArgs) -> Result<()> {
         shown(&install.title),
         shown(install.path.display())
     );
-    println!("Only files installed by Slatty are deleted; anything else in that folder is kept.");
+    println!(
+        "Only files installed by Slatty and not changed since are deleted; anything else in that \
+         folder is kept."
+    );
     match (args.delete_prefix, install.runner.prefix()) {
         (true, Some(p)) => println!(
             "The Wine prefix {} is deleted after its saves (users folder, registry, ProgramData) \
@@ -54,7 +57,7 @@ pub fn uninstall(ctx: &Ctx, args: UninstallArgs) -> Result<()> {
     println!("{} file(s) removed.", r.removed_files);
     if !r.kept.is_empty() {
         println!(
-            "Kept in {} (not installed by Slatty):",
+            "Kept in {} (not installed by Slatty, or changed since):",
             install.path.display()
         );
         // Named by the game, which writes its folder.
@@ -91,7 +94,7 @@ pub async fn verify(ctx: &Ctx, args: VerifyArgs) -> Result<()> {
             &progress,
             cancel,
         )
-        .await?
+        .await
     } else {
         let mut account = Account::load(&ctx.db, &ctx.dirs).await?;
         let tokens = account.tokens(&ctx.http).await?.clone();
@@ -105,8 +108,9 @@ pub async fn verify(ctx: &Ctx, args: VerifyArgs) -> Result<()> {
             &progress,
             cancel,
         )
-        .await?
+        .await
     };
+    let checked = checked.inspect_err(|e| print_copies(e.copies()))?;
     let bad = checked.bad;
     if bad.is_empty() {
         println!("All files are intact.");
@@ -132,12 +136,28 @@ pub async fn verify(ctx: &Ctx, args: VerifyArgs) -> Result<()> {
                 crate::install::size(checked.reused_bytes)
             );
         }
+        print_copies(checked.copies.as_ref());
         // A script that checks a game learns of it from the exit status too.
         if !args.repair {
             anyhow::bail!("files are missing or damaged");
         }
     }
     Ok(())
+}
+
+/// Tells where the files the person may have changed or added went, before an operation replaced
+/// them.
+pub(crate) fn print_copies(copies: Option<&slatty_core::installer::Copies>) {
+    if let Some(copies) = copies {
+        println!(
+            "{} file(s) you may have changed or added were copied first to {}:",
+            copies.files.len(),
+            shown(copies.folder.display())
+        );
+        for f in &copies.files {
+            println!("  {}", shown(f.display()));
+        }
+    }
 }
 
 #[derive(Args)]
@@ -327,13 +347,21 @@ async fn apply_change(
                     crate::install::size(r.reused_bytes)
                 );
             }
+            print_copies(r.copies.as_ref());
             Ok(())
         }
-        Err(slatty_core::Error::Cancelled) => {
-            println!("Paused. The game cannot be launched until the same command completes.");
+        Err(e) => {
+            print_copies(e.copies());
+            if !matches!(e.cause(), slatty_core::Error::Cancelled) {
+                return Err(e.into());
+            }
+            if maintenance::update_pending(&ctx.db, game_id)?.is_some() {
+                println!("Paused. The game cannot be launched until the same command completes.");
+            } else {
+                println!("Stopped before any file of the game was changed.");
+            }
             Ok(())
         }
-        Err(e) => Err(e.into()),
     }
 }
 

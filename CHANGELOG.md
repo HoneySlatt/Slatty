@@ -26,6 +26,13 @@ until 1.0, a minor version may change commands and on-disk formats.
 
 ### Fixed
 
+- A game's file you changed, a mod's for instance, is no longer lost. A repair or an update copies
+  it to `~/.local/share/slatty/backups/games/` right before replacing or removing it, and says
+  where, also when it is paused or fails; an uninstall leaves it in the game folder. A game
+  installed by 0.2.0 or before must be verified once before it can be uninstalled, and its first
+  update reads its files to tell those you changed.
+- A game installed or updated by a newer Slatty is played, or refused, by an older one, never
+  changed by it: from this version on, as 0.2.0 does not know it.
 - A GOG cloud save sent again with the same content, by GOG Galaxy or another computer, is no
   longer downloaded again over the local save with a backup at each sync: GOG lists it with a new
   hash, so Slatty now compares the content. For the same reason, a save changed or deleted here

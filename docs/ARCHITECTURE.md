@@ -61,7 +61,7 @@ become the session supervisor (see [Game sessions](#game-sessions)).
 | Module | Responsibility |
 |---|---|
 | `galaxy` | GOG's content system: builds, build metadata, depot manifests, secure links, chunks from the fastest CDN endpoint (`galaxy::speeds`) |
-| `installer` | Install plans (`plan`), staged and verified downloads (`download`), resumable jobs (`job`), install records (`record`); `installer::linux` and `installer::zip` read Linux builds from GOG's offline installers |
+| `installer` | Install plans (`plan`), staged and verified downloads (`download`), resumable jobs (`job`), install records (`record`), the files the person changed told and copied (`keeper`); `installer::linux` and `installer::zip` read Linux builds from GOG's offline installers |
 | `offline` | GOG's offline installers downloaded whole to keep: the offer by system and language, resumable jobs, downloads checked against GOG's MD5 sums, files already in the folder too (those a job checked itself noted in it, by inode, size, modification and change times) |
 | `patches` | GOG's binary patches between builds: lookup, delta download, xdelta3 |
 | `install` | Installed games: their record in the database, Proton build, isolation; imports from a folder or from Heroic |
@@ -98,6 +98,7 @@ become the session supervisor (see [Game sessions](#game-sessions)).
 |---|---|
 | `db` | SQLite state database; versioned migrations, only ever appended |
 | `settings` | Every setting, a key/value row with a getter and a setter |
+| `stored` | The format of the files Slatty keeps: whether this build may read one, and rewrite it |
 | `paths` | Data folders (`Dirs`), game id checks |
 | `fsutil` | Staged writes, file reads of bounded size, work at the lowest priority (`in_background`) |
 | `platform` | The file and process calls that differ between Linux and Windows, made the same way everywhere else |
@@ -277,7 +278,10 @@ application itself is measured, and [measurements](measurements.md) what it foun
   (`installer::refuse_outside`, `leads_inside`), and every path from GOG goes through
   `installer::safe_relative`.
 - **Destructive actions refuse or keep a copy.** Only files Slatty installed (its install
-  record) are ever deleted from a game folder; saves are copied before they are replaced.
+  record) are ever deleted from a game folder. One the person changed since is copied before a
+  repair or an update replaces or deletes it (`installer::keeper`), and left by an uninstall
+  ([ADR-0046](adr/0046-game-files-the-person-changed.md)). Saves are copied before they are
+  replaced.
 - **Network behind traits.** `galaxy::ContentSource`, `cloud::CloudTransport` and
   `installer::linux::Source` have in-memory fakes with fault injection, so tests need no network.
   Read-only requests go through `http::json` and `http::bytes`, which retry transient failures.
@@ -290,7 +294,9 @@ application itself is measured, and [measurements](measurements.md) what it foun
   entry a build cannot read never hides the others, and a field may always be missing, written by
   an older build. A change of what a column means, or a new kind of runner, platform or emulator,
   comes with a migration, which an older build refuses. Built file by file with each one's first
-  change: today none of the JSON files has a format ([debt](debt.md)).
+  change: today the install record alone says its format; `stored::access` reads it, and Epic's
+  install file is checked too. `installer::check_writable` guards whatever would change a game's
+  record. The rest is [debt](debt.md).
 
 ## Main flows
 
@@ -339,8 +345,8 @@ again.
      synced once at the end for the rest;
    - a file that fails does not stop the others, except on a full disk.
 4. The partial folder is renamed to the game folder.
-5. The install record (build, language, files) is saved, and the game registered with its prefix,
-   `prefixes/<id>`.
+5. The install record (build, language, files, each with its size and the date of its last change)
+   is saved, and the game registered with its prefix, `prefixes/<id>`.
 
 A **Linux build** takes another path (`installer::linux`), since GOG's content system has none:
 
@@ -427,6 +433,20 @@ GOG offers them, files the new build no longer has deleted if Slatty installed t
 the install record rewritten. While the job exists, launching and verifying the game are refused,
 and running the change again resumes it with the pinned build.
 
+A `Keeper` (`installer::keeper`) goes through the change with the files' state from the record:
+
+- Files not in that state (the person changed them, or 0.2.0 installed the game and noted none) are
+  first read and compared with the installed and the new build (`Keeper::settle`).
+- Before anything changes, `Keeper::ready` refuses when one of those left cannot be read, or when
+  the disks lack room for the new files and the copies.
+- `Keeper::keep` copies each of them to `backups/games/<id>/<time>/` right before it is replaced or
+  deleted, not earlier: the person may change it until then. Whatever replaces or deletes a file of
+  an installed game calls it first.
+- The state of the files found right or written is noted for the new record. A change that stops
+  half-way saves what was noted so far, and its error carries the copies made (`Error::Copied`), for
+  the front end to tell (`maintenance::stopped`). Code that acts on an error's kind looks at
+  `Error::cause`.
+
 Automatic updates (`app/src/updates.rs`) take the games Slatty installed that are not held
 on an older build (`maintenance::auto_update_candidates`), check them at start, at sign-in and every
 six hours, and apply them one at a time through Manage's own update, once no game runs, no install
@@ -439,11 +459,14 @@ list a newer build.
 
 ### Verify, repair, uninstall
 
-Verify hashes every installed file against the installed build's manifest; repair downloads only
-the damaged chunks of damaged files. Uninstall deletes the files in the install record and nothing
-else, then folders left empty; the prefix stays unless asked, and then its `users` folder, Wine's
-registry files and `C:\ProgramData` are copied to `backups/prefixes/` first. Verify, repair, updates
-and content changes refuse a game whose folder is missing or empty (its drive not mounted).
+Verify hashes every installed file against the installed build's manifest, and notes the state of
+those found right in the install record; repair downloads only the damaged chunks of damaged files,
+those the person changed copied first, as in an update. Uninstall deletes the files of the install
+record still in the state it notes and nothing else, then folders left empty; it is refused, and
+asks for a Verify, until the files were all looked at once (`InstallRecord::examined`). The prefix
+stays unless asked, and then its `users` folder, Wine's registry files and `C:\ProgramData` are
+copied to `backups/prefixes/` first. Verify, repair, updates and content changes refuse a game whose
+folder is missing or empty (its drive not mounted).
 
 ### Play
 
@@ -877,7 +900,7 @@ Paths follow the XDG variables; the defaults are shown.
 |---|---|---|
 | Secrets | System keyring, or `~/.local/share/slatty/secrets/` when chosen | nowhere (sign in again) |
 | State | `~/.local/share/slatty/state.db` (accounts, installs, jobs, sessions, sync history, settings, customisations) | nowhere |
-| Install records | `~/.local/share/slatty/manifests/` | the file list: GOG, for the same build; the setup's state: nowhere |
+| Install records | `~/.local/share/slatty/manifests/` | the file list: GOG, for the same build; the files' state: a Verify; the setup's state: nowhere |
 | Epic's installs | `~/.local/share/slatty/epic/` | Epic, for the same build |
 | Prefixes, isolated games' homes, backups | `~/.local/share/slatty/{prefixes,homes,backups}/` | nowhere |
 | Games added by hand, emulated games | `~/.local/share/slatty/{added,emulated}/`, `custom/` (user's images) | nowhere |

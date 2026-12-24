@@ -1,15 +1,13 @@
 //! Verify, repair, update, uninstall, and language or DLC changes of an installed game.
 
-use std::path::PathBuf;
-
 use crate::task::Task;
-use slatty_core::installer::{DlcChoice, Progress};
+use slatty_core::installer::{Checked, Copies, DlcChoice, Progress};
 use slatty_core::maintenance::{Change, UninstallReport};
 use tokio_util::sync::CancellationToken;
 
 use crate::format::human_size;
 use crate::notify::Kind;
-use crate::work::{paused_or, progress_stream, tokens};
+use crate::work::{Told, progress_stream, stopped, tokens};
 use crate::{App, Message, err};
 
 #[derive(Default)]
@@ -78,8 +76,11 @@ impl ContentInfo {
 pub enum MaintenanceMsg {
     Check(String, bool),
     /// `Err(None)` means stopped by the user.
-    Checked(String, bool, Result<Vec<PathBuf>, Option<String>>),
+    Checked(String, bool, Result<Checked, Option<String>>),
     Progress(String, Progress),
+    /// Copies were made of files the person may have changed or added, by a repair or an update
+    /// that then stopped, or by an install.
+    Copied(String, Copies),
     Pause(String),
     AskUninstall(String),
     CancelUninstall(String),
@@ -133,12 +134,11 @@ impl App {
                                         &core.http,
                                         &game_id,
                                         repair,
-                                        &|p| throttle.report(p),
+                                        &|p| throttle.report(Told::Progress(p)),
                                         cancel,
                                     )
                                     .await
-                                    .map(|c| c.bad)
-                                    .map_err(paused_or);
+                                    .map_err(|e| stopped(&throttle, e));
                                 }
                                 let tokens = tokens(&core).await.map_err(Some)?;
                                 slatty_core::maintenance::check(
@@ -148,17 +148,16 @@ impl App {
                                     &tokens,
                                     &game_id,
                                     repair,
-                                    &|p| throttle.report(p),
+                                    &|p| throttle.report(Told::Progress(p)),
                                     cancel,
                                 )
                                 .await
-                                .map(|c| c.bad)
-                                .map_err(paused_or)
+                                .map_err(|e| stopped(&throttle, e))
                             }
                             .await;
                             Message::Maintenance(MaintenanceMsg::Checked(game_id, repair, result))
                         },
-                        move |p| Message::Maintenance(MaintenanceMsg::Progress(id.clone(), p)),
+                        move |t| told(&id, t),
                     ),
                     |m| m,
                 );
@@ -169,6 +168,10 @@ impl App {
                 {
                     v.progress = Some(p);
                 }
+            }
+            MaintenanceMsg::Copied(game_id, copies) => {
+                let text = format!("{}: {}", self.title_of(&game_id), copies_notice(&copies));
+                self.notice = Some(crate::Notice { error: false, text });
             }
             MaintenanceMsg::Pause(game_id) => {
                 if let Some(cancel) = self
@@ -182,17 +185,18 @@ impl App {
             MaintenanceMsg::Checked(game_id, repair, result) => {
                 let view = self.maintenance.entry(game_id).or_default();
                 view.finish(match result {
-                    Ok(bad) if bad.is_empty() => vec!["All files are intact.".into()],
-                    Ok(bad) => std::iter::once(format!(
+                    Ok(c) if c.bad.is_empty() => vec!["All files are intact.".into()],
+                    Ok(c) => std::iter::once(format!(
                         "{} file(s) {}:",
-                        bad.len(),
+                        c.bad.len(),
                         if repair {
                             "repaired"
                         } else {
                             "missing or damaged"
                         }
                     ))
-                    .chain(bad.iter().take(20).map(|b| format!("  {}", b.display())))
+                    .chain(c.bad.iter().take(20).map(|b| format!("  {}", b.display())))
+                    .chain(c.copies.as_ref().map(copies_notice))
                     .collect(),
                     Err(None) => vec!["Stopped.".into()],
                     Err(Some(e)) => vec![format!("Error: {e}")],
@@ -358,12 +362,12 @@ impl App {
                                         &core.dirs,
                                         &core.http,
                                         &game_id,
-                                        &|p| throttle.report(p),
+                                        &|p| throttle.report(Told::Progress(p)),
                                         cancel,
                                     )
                                     .await
                                     .map(|r| update_summary(&r))
-                                    .map_err(paused_or);
+                                    .map_err(|e| stopped(&throttle, e));
                                 }
                                 let tokens = tokens(&core).await.map_err(Some)?;
                                 slatty_core::maintenance::reconfigure(
@@ -373,17 +377,17 @@ impl App {
                                     &tokens,
                                     &game_id,
                                     change,
-                                    &|p| throttle.report(p),
+                                    &|p| throttle.report(Told::Progress(p)),
                                     cancel,
                                 )
                                 .await
                                 .map(|r| update_summary(&r))
-                                .map_err(paused_or)
+                                .map_err(|e| stopped(&throttle, e))
                             }
                             .await;
                             Message::Maintenance(MaintenanceMsg::Updated(game_id, result))
                         },
-                        move |p| Message::Maintenance(MaintenanceMsg::Progress(id.clone(), p)),
+                        move |t| told(&id, t),
                     ),
                     |m| m,
                 );
@@ -524,7 +528,7 @@ fn uninstall_notice(added: bool, r: &UninstallReport) -> String {
             format!("{} other file(s) kept in its folder.", r.kept.len())
         } else {
             format!(
-                "{} file(s) not installed by Slatty kept in the game folder.",
+                "{} file(s) not installed by Slatty, or changed since, kept in the game folder.",
                 r.kept.len()
             )
         });
@@ -566,5 +570,89 @@ fn update_summary(r: &slatty_core::maintenance::UpdateReport) -> String {
             human_size(r.reused_bytes)
         );
     }
+    if let Some(copies) = &r.copies {
+        summary += &format!(" {}", copies_notice(copies));
+    }
     summary
+}
+
+/// Where the files the person may have changed or added went, before an operation replaced them.
+fn copies_notice(copies: &Copies) -> String {
+    format!(
+        "{} file(s) you may have changed or added were copied first to {}.",
+        copies.files.len(),
+        copies.folder.display()
+    )
+}
+
+/// The message for what an operation on the game `game_id` tells while it runs.
+fn told(game_id: &str, told: Told) -> Message {
+    let id = game_id.to_string();
+    Message::Maintenance(match told {
+        Told::Progress(p) => MaintenanceMsg::Progress(id, p),
+        Told::Copied(copies) => MaintenanceMsg::Copied(id, copies),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The files the person had changed are told of: where a repair's or an update's copies are,
+    /// and that an uninstall left them.
+    #[test]
+    fn what_became_of_changed_files_is_told() {
+        let updated = update_summary(&slatty_core::maintenance::UpdateReport {
+            to_version: "2.0".into(),
+            copies: Some(Copies {
+                folder: "/backups/[FAKE]".into(),
+                files: vec!["a.pak".into()],
+            }),
+            ..Default::default()
+        });
+        assert!(
+            updated.contains("1 file(s) you may have changed")
+                && updated.contains("/backups/[FAKE]"),
+            "{updated}"
+        );
+        let uninstalled = uninstall_notice(
+            false,
+            &UninstallReport {
+                kept: vec!["a.pak".into()],
+                ..Default::default()
+            },
+        );
+        assert!(uninstalled.contains("changed since, kept"), "{uninstalled}");
+    }
+
+    /// An operation that stops after it made copies tells of them before its result: paused, it is
+    /// still told as paused.
+    #[tokio::test]
+    async fn an_operation_that_stops_tells_of_its_copies_first() {
+        use futures::StreamExt;
+        let copies = Copies {
+            folder: "/backups/[FAKE]".into(),
+            files: vec!["a.pak".into()],
+        };
+        let error = slatty_core::Error::Copied {
+            copies: copies.clone(),
+            error: Box::new(slatty_core::Error::Cancelled),
+        };
+        let messages: Vec<Message> = progress_stream(
+            async move |throttle| {
+                let result = Err(stopped(&throttle, error));
+                Message::Maintenance(MaintenanceMsg::Checked("1".into(), true, result))
+            },
+            |t| told("1", t),
+        )
+        .collect()
+        .await;
+        match messages.as_slice() {
+            [
+                Message::Maintenance(MaintenanceMsg::Copied(id, told)),
+                Message::Maintenance(MaintenanceMsg::Checked(_, true, Err(None))),
+            ] => assert!(id == "1" && *told == copies),
+            other => panic!("{other:?}"),
+        }
+    }
 }

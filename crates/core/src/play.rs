@@ -18,6 +18,7 @@ use crate::paths::Dirs;
 use crate::runner;
 use crate::session::{self, SessionHandle, SessionOutcome, SupervisorEvent};
 use crate::setup::SetupEvent;
+use crate::stored::Access;
 
 /// How often Comet's database is looked at for unlocks while a game runs.
 const UNLOCKS_EVERY: Duration = Duration::from_secs(1);
@@ -163,6 +164,13 @@ pub async fn play(
             format!("{} is not imported", req.game_id)
         })
     })?;
+    // What a newer Slatty kept of the game: not read rightly here, or its setup still to run,
+    // which would be recorded over it.
+    if crate::installer::access(dirs, &req.game_id)? == Access::ReadOnly
+        && crate::setup::pending(dirs, &req.game_id)?
+    {
+        return Err(crate::stored::newer_setup());
+    }
     crate::umu::resolve(db, http, &mut install).await;
     if crate::maintenance::update_pending(db, &req.game_id)?.is_some() {
         return Err(Error::Refused(
@@ -696,6 +704,58 @@ mod tests {
             refused.contains("local-3 is not in the library"),
             "{refused}"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A game whose record a newer Slatty wrote is played when the record allows it and nothing is
+    /// left to set up, which would be recorded over it; one this build cannot read is refused.
+    #[tokio::test]
+    async fn a_game_of_a_newer_slatty_is_played_only_as_it_is() {
+        let root = std::env::temp_dir().join(format!("slatty-play-newer-{}", std::process::id()));
+        let dirs = Dirs::under(&root);
+        let db = Db::in_memory().unwrap();
+        Install {
+            umu_id: None,
+            isolated: false,
+            game_id: "1".into(),
+            title: "[FAKE] Game".into(),
+            platform: Platform::Windows,
+            path: root.join("[FAKE] game"),
+            client_id: None,
+            runner: runner::Runner::Native,
+        }
+        .save(&db)
+        .unwrap();
+        let file = crate::installer::InstallRecord::file(&dirs, "1");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let http = crate::http::client().unwrap();
+        let refused = async |readable_from: u32, setup_build: &str| {
+            let raw = format!(
+                r#"{{"format": 1000, "readable_from": {readable_from}, "build_id": "b",
+                    "version": "1", "language": "en-US", "setup_build": "{setup_build}",
+                    "files": []}}"#
+            );
+            std::fs::write(&file, &raw).unwrap();
+            let (_stop, stop) = tokio::sync::mpsc::unbounded_channel();
+            let request = PlayRequest {
+                game_id: "1".into(),
+                cloud: false,
+                comet: false,
+                supervisor: root.join("[FAKE] supervisor"),
+                setup_agreed: false,
+            };
+            let refused = play(&db, &dirs, &http, request, |_| {}, stop)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), raw);
+            refused
+        };
+        assert!(refused(1000, "b").await.contains("cannot read it"));
+        assert!(refused(1, "an older build").await.contains("setup"));
+        // Set up by the newer one: it goes on, to a folder that has no game here.
+        let missing = refused(1, "b").await;
+        assert!(!missing.contains("newer version"), "{missing}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

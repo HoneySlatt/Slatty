@@ -58,27 +58,39 @@ removed when it is paid; the current stage's plan is in [PLAN.md](PLAN.md).
   decided: its logs go to stderr alone, so a cloud sync that went wrong cannot be explained after
   the fact (M3.3's open failure). Where it is paid is the owner's decision
   ([audit](audits/2026-11-17-architecture.md)).
-- **Game files the person changed are not protected**: repair and updates replace, and uninstall
-  deletes, every file the install record lists, whatever it now holds, without a copy; a mod that
-  replaces a game's file is lost. The install record keeps paths and sizes only. Games added by
-  hand already delete a file only while it is as unpacked (`added::remove`). Paid by
-  [M5.3](PLAN.md#m53--game-files-the-person-changed)
-  ([audit](audits/2026-11-17-architecture.md)).
+- **Limits of what protects the game files the person changed**
+  ([ADR-0046](adr/0046-game-files-the-person-changed.md)): a tool that gives a file back its exact
+  size and date hides its change; a file rewritten by the game or GOG's setup counts as the
+  person's, so an uninstall leaves it; a link in place of a game's file stops a repair or an update
+  on Windows, where it cannot be copied; a Linux game's links are not compared with the builds, so
+  one whose date alone changed is copied; copying and removing the files a build drops shows no
+  progress, and a pause waits for the file being copied; GOG's update has no fake to run whole
+  against ([testing.md](testing.md#automated-tests)); nothing was checked on a real game. The copies
+  grow without bound: their retention comes with the saves' (Stage 8). The others stay, as the owner
+  chose size and date over reading every file.
+- **A build that turns a linked folder into a real one can lose a file** (found 2026-12-24, older
+  than ADR-0046): when a Linux game's old build has a link to a folder that already holds the same
+  file as the new build's, the file is found right through the link, then the link is removed as no
+  longer in the build, and the file with it. A Verify finds it missing and a repair brings it back.
+- **The window hides an install record it cannot read** (`app/src/boot.rs`, `InstallRecord::load`
+  with `.ok()`): a game whose record a newer Slatty wrote shows without its version, and the reason
+  comes only when it is played or changed.
 - **Errors carry English prose**: `Error::Refused`, `Unsupported` and `NotFound` hold a sentence
   made in the core (327 of them), shown as they are; French at Stage 5 and the agents' actions
   need errors as data. Paid at Stage 5's start
   ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)).
-- **Stored formats: decided, not built** ([ADR-0045](adr/0045-how-stored-formats-evolve.md)).
-  Install records, games added by hand and emulated, and Epic's installs have no `format` yet: an
-  older build reads them and may rewrite them without the fields it does not know. Each gets its
-  format with its first change, the install record in
-  [M5.3](PLAN.md#m53--game-files-the-person-changed). The database is not yet copied before a
+- **Stored formats: built for the install record alone**
+  ([ADR-0045](adr/0045-how-stored-formats-evolve.md)). Epic's installs say no `format` yet, but a
+  newer one is recognised. The files of games added by hand and emulated have none, and are read
+  without looking for one: an older build may rewrite them without the fields it does not know. Each
+  gets its format with its first change. The database is not yet copied before a
   migration, nor is going back in the user guide; both come with the first migration. The reading
   entry by entry is not built: one runner or platform a build cannot read fails `Install::list`, so
   the whole library, and an emulator it does not know hides its game (`emulated::games`); a new
-  kind comes with a migration meanwhile, and the reading with the first milestone that changes a
-  format. 0.2.0 checks no format: going back to it after a format changed loses what it does not
-  know, and no release during the pause changes that.
+  kind comes with a migration meanwhile, and the reading with the first milestone that adds a kind or
+  changes these files. 0.2.0 checks no format: going back to it after a format changed loses what
+  it does not know (for an install record, which files were changed), and no release during the
+  pause changes that.
 - **Saves' limits**: backups of saves are never deleted, so they grow without bound; a save is
   held whole in memory, up to 4 GiB, more than the lowest tier has; a cloud sync cannot be
   cancelled. Stage 8's history and retention ([ADR-0034](adr/0034-what-slatty-is-to-become.md))
@@ -96,7 +108,10 @@ removed when it is paid; the current stage's plan is in [PLAN.md](PLAN.md).
   per file; whether to pay it is the owner's decision.
 - **Opening the database gives up after 5 seconds of a busy database** (`Db::init`): on
   2026-12-13, under a load average near 50 (other builds), `processes_opening_a_database_at_once_both_get_it`
-  failed once with "database is locked" in `scripts/check.sh`, and passed alone three times. A
+  failed once with "database is locked" in `scripts/check.sh`, and passed alone three times. On
+  2026-12-24 it failed in three runs, one under Wine, and passed in seven, while other builds and a
+  collection of the Nix store kept programs waiting for the disk over a quarter of the time
+  (`/proc/pressure/io`): each migration waits for the disk, so the slow disk is the likely cause. A
   person's loaded machine, starting the interface and the command line at once, could meet it.
   Not investigated: whether to wait longer, or retry, is to be measured first.
 - **Saves are not proven against cuts**: no bench interrupts a sync at each step, and the tests

@@ -356,6 +356,8 @@ pub(crate) async fn run_held(
     force: bool,
     emit: &(dyn Fn(SetupEvent) + Send + Sync),
 ) -> Result<Vec<SetupCommand>> {
+    // It is recorded once done: refused before it runs rather than after.
+    installer::check_writable(dirs, &install.game_id)?;
     let mut record = slatty_record(dirs, install)?;
     if !force && record.setup_build.as_deref() == Some(&record.build_id) {
         return Ok(Vec::new());
@@ -466,6 +468,7 @@ mod tests {
             dlcs: vec!["2".into()],
             setup_build: None,
             setup_failures: 0,
+            examined: true,
             files: vec![],
         }
     }

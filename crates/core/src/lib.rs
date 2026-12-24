@@ -39,6 +39,7 @@ pub mod setup;
 pub mod steam;
 pub mod steamgriddb;
 pub mod store;
+pub mod stored;
 pub mod umu;
 pub mod units;
 

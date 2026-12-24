@@ -18,12 +18,13 @@ use crate::db::Db;
 use crate::error::{Error, Result};
 use crate::install::{Install, Platform};
 use crate::installer::{
-    self, DOWNLOADING, FAILED, InstallEvent, InstallJob, InstallRecord, RecordedFile, STAGED_MARK,
-    partial_dir,
+    self, DOWNLOADING, FAILED, InstallEvent, InstallJob, InstallRecord, Keeper, RecordedFile,
+    STAGED_MARK, partial_dir,
 };
-use crate::maintenance::{UpdateCheck, UpdateReport};
+use crate::maintenance::{self, UpdateCheck, UpdateReport};
 use crate::paths::Dirs;
 use crate::runner::Runner;
+use crate::stored::{self, Access};
 use crate::{fsutil, http, store};
 
 const ASSETS_HOST: &str = "https://launcher-public-service-prod06.ol.epicgames.com";
@@ -159,7 +160,8 @@ impl EpicPlan {
         format!("epic:{}", self.build.build_version)
     }
 
-    /// The install record of this build, installed in `target`.
+    /// The install record of this build, installed or updated whole in `target`; its files' state
+    /// is the `Keeper`'s to add.
     fn record(&self, target: &Path) -> InstallRecord {
         InstallRecord {
             build_id: self.build_id(),
@@ -169,6 +171,7 @@ impl EpicPlan {
             dlcs: Vec::new(),
             setup_build: None,
             setup_failures: 0,
+            examined: true,
             files: self
                 .files
                 .files
@@ -176,6 +179,7 @@ impl EpicPlan {
                 .map(|(p, f)| RecordedFile {
                     path: p.to_string_lossy().into_owned(),
                     size: f.size(),
+                    modified: None,
                 })
                 .collect(),
         }
@@ -290,6 +294,10 @@ async fn download_manifest(http: &Client, build: &BuildInfo) -> Result<(Vec<u8>,
     Err(last.expect("at least one address"))
 }
 
+/// The format of `EpicInstall` this build knows. It has not changed yet, so its files say none
+/// (ADR-0045); a newer one's is checked all the same.
+const FORMAT: u32 = 1;
+
 /// What Slatty keeps of an installed Epic game beside its install record: what its launch needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EpicInstall {
@@ -311,6 +319,8 @@ pub struct EpicInstall {
     #[serde(default)]
     pub secrets: HashMap<String, String>,
 }
+
+const CONTEXT: &str = "an Epic install";
 
 impl EpicInstall {
     /// What is kept of `game` installed from `plan`.
@@ -334,16 +344,27 @@ impl EpicInstall {
     }
 
     pub fn load(dirs: &Dirs, game_id: &str) -> Result<Option<EpicInstall>> {
+        let Some(raw) = Self::read(dirs, game_id)? else {
+            return Ok(None);
+        };
+        stored::access(&raw, FORMAT, CONTEXT)?;
+        serde_json::from_slice(&raw)
+            .map(Some)
+            .map_err(|e| Error::parse(CONTEXT, e))
+    }
+
+    fn read(dirs: &Dirs, game_id: &str) -> Result<Option<Vec<u8>>> {
         store::epic_app(game_id)
             .ok_or_else(|| Error::Refused(format!("{game_id} is not Epic's")))?;
-        let path = Self::folder(dirs).join(format!("{game_id}.json"));
-        match std::fs::read(&path) {
-            Ok(raw) => serde_json::from_slice(&raw)
-                .map(Some)
-                .map_err(|e| Error::parse("an Epic install", e)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(Error::io(format!("read {}", path.display()), e)),
-        }
+        installer::read_kept(&Self::folder(dirs).join(format!("{game_id}.json")))
+    }
+
+    /// What this build may do with what is kept of a game, as `stored::access` tells; `None` when
+    /// nothing is.
+    pub(crate) fn access(dirs: &Dirs, game_id: &str) -> Result<Option<Access>> {
+        Self::read(dirs, game_id)?
+            .map(|raw| stored::access(&raw, FORMAT, CONTEXT))
+            .transpose()
     }
 
     /// The manifest of the build installed.
@@ -356,10 +377,10 @@ impl EpicInstall {
 
     pub(crate) fn save(&self, dirs: &Dirs, raw_manifest: &[u8]) -> Result<()> {
         let game_id = store::epic_id(&self.app_name);
+        installer::check_writable(dirs, &game_id)?;
         let folder = Self::folder(dirs);
         fsutil::write_atomic(&folder.join(format!("{game_id}.manifest")), raw_manifest)?;
-        let json =
-            serde_json::to_vec_pretty(self).map_err(|e| Error::parse("an Epic install", e))?;
+        let json = serde_json::to_vec_pretty(self).map_err(|e| Error::parse(CONTEXT, e))?;
         fsutil::write_atomic(&folder.join(format!("{game_id}.json")), &json)
     }
 
@@ -396,6 +417,7 @@ pub async fn install(
 ) -> Result<Install> {
     let game_id = store::epic_id(&req.game.app_name);
     let _busy = crate::lock::game(dirs, &game_id)?;
+    installer::check_writable(dirs, &game_id)?;
     if Install::get(db, &game_id)?.is_some() {
         return Err(Error::Refused(format!("{game_id} is already installed")));
     }
@@ -485,6 +507,7 @@ async fn install_planned<S: ChunkSource>(
 
     let progress = |p| emit(InstallEvent::Progress(p));
     let published = installer::published_unregistered(resumed, &partial, &target, &game_id);
+    let keeper = Keeper::new(dirs, &game_id, &target, &[])?;
     let result = async {
         if !published && !target.exists() {
             installer::mark_staged(&partial, &game_id, &build_id)?;
@@ -496,6 +519,7 @@ async fn install_planned<S: ChunkSource>(
             cancel,
             progress: &progress,
             free_space: &installer::free_space,
+            keeper: published.then(|| keeper.clone()),
         };
         if published {
             // Interrupted between publishing the folder and registering the game: its files are
@@ -504,12 +528,17 @@ async fn install_planned<S: ChunkSource>(
         } else {
             dl.run(&plan.files, &partial, &target).await?;
         }
-        Ok::<_, Error>(())
+        let mut record = plan.record(&target);
+        record.files = keeper.as_written(record.files);
+        Ok::<_, Error>(record)
     }
     .await;
-    let registered = result.and_then(|()| {
+    if let Some(copies) = keeper.copies() {
+        emit(InstallEvent::Copied(copies));
+    }
+    let registered = result.and_then(|record| {
         EpicInstall::of(&req.game, &plan).save(dirs, &plan.raw_manifest)?;
-        plan.record(&target).save(dirs, &game_id)?;
+        record.save(dirs, &game_id)?;
         let runner = Runner::Umu {
             proton: req.proton.clone(),
             prefix: dirs.data.join("prefixes").join(&game_id),
@@ -553,7 +582,8 @@ async fn install_planned<S: ChunkSource>(
 
 /// Verifies an installed Epic game against the manifest of the build it was installed from; with
 /// `repair`, bad or missing files are downloaded again from the CDN Epic names now, as legendary's
-/// `--repair` does. Verifying alone asks Epic nothing. Returns the files that were not right.
+/// `--repair` does, those the person changed copied to the backups first. Verifying alone asks Epic
+/// nothing. Returns the files that were not right; those that were are noted in the install record.
 pub async fn check(
     db: &Db,
     dirs: &Dirs,
@@ -564,7 +594,10 @@ pub async fn check(
     cancel: CancellationToken,
 ) -> Result<installer::Checked> {
     let _busy = crate::lock::game(dirs, game_id)?;
-    let (install, _, kept) = installed(db, dirs, game_id)?;
+    if repair {
+        installer::check_writable(dirs, game_id)?;
+    }
+    let (install, record, kept) = installed(db, dirs, game_id)?;
     // The manifest kept is still the old build's: repairing would bring its files back.
     if crate::maintenance::update_pending(db, game_id)?.is_some() {
         return Err(Error::Refused(
@@ -592,7 +625,10 @@ pub async fn check(
         http: http.clone(),
         bases,
     };
-    check_files(dirs, &install, &kept, &source, repair, progress, cancel).await
+    check_files(
+        dirs, &install, &record, &kept, &source, repair, progress, cancel,
+    )
+    .await
 }
 
 /// An Epic game installed by Slatty, its folder there, its install record and what was kept of it.
@@ -641,7 +677,8 @@ pub async fn check_update(
 
 /// Brings an installed Epic game to the newest build Epic offers: the files missing or different
 /// are downloaded, those Slatty installed that the build no longer has are deleted, and nothing
-/// else in the folder is touched. Noted as an update just before the first file changes: one cut
+/// else in the folder is touched. What the person changed of them is copied to the backups first
+/// (ADR-0046). Noted as an update just before the first file changes: one cut
 /// off from then on is finished, on Epic's newest build, before the game can start.
 pub async fn update(
     db: &Db,
@@ -652,6 +689,7 @@ pub async fn update(
     cancel: CancellationToken,
 ) -> Result<UpdateReport> {
     let _busy = crate::lock::game(dirs, game_id)?;
+    installer::check_writable(dirs, game_id)?;
     let (install, record, kept) = installed(db, dirs, game_id)?;
     let tokens = super::auth::fresh(http, db, dirs).await?;
     let game = EpicGame {
@@ -723,10 +761,8 @@ async fn update_planned<S: ChunkSource>(
     // The files this build does not change are taken on their size, as legendary compares the two
     // manifests: an update reads what changed, not the whole game. Not when finishing one cut
     // off, whose writes the manifest kept knows nothing of.
-    let old = match &pending {
-        None => EpicInstall::load(dirs, game_id)?.and_then(|k| k.manifest(dirs).ok()),
-        Some(_) => None,
-    };
+    let installed = EpicInstall::load(dirs, game_id)?.and_then(|k| k.manifest(dirs).ok());
+    let old = installed.as_ref().filter(|_| pending.is_none());
     let path_key = |name: &str| name.replace('\\', "/").to_lowercase();
     let before: HashMap<String, [u8; 20]> = old
         .iter()
@@ -742,60 +778,88 @@ async fn update_planned<S: ChunkSource>(
         .filter(|(_, (rel, f))| before.get(&path_key(&rel.to_string_lossy())) == Some(&f.sha1))
         .map(|(i, _)| i)
         .collect();
+    let dropped = maintenance::obsolete(record, |rel| {
+        kept.contains(&rel.to_string_lossy().to_lowercase())
+    })?;
+    let keeper = Keeper::new(dirs, game_id, &install.path, &record.files)?;
     let mut removed = Vec::new();
-    let applied = Download {
-        source,
-        manifest: &plan.manifest,
-        secrets: &plan.build.secrets,
-        cancel,
-        progress,
-        free_space: &installer::free_space,
+    let applied = async {
+        let new = plan.files.files.iter().map(|(p, _)| p.as_path());
+        let unknown = maintenance::unknown_files(&keeper, record, new)?;
+        if !unknown.is_empty() {
+            let installed = installed.as_ref().and_then(|m| BuildFiles::of(m).ok());
+            let by_path = |set: &BuildFiles| set.files.iter().cloned().collect();
+            let builds = installed.iter().chain([&plan.files]).map(by_path).collect();
+            let stop = cancel.clone();
+            let verify = move |path: &Path, f: &manifest::FileEntry| {
+                super::download::verify_file(path, &f.sha1, f.size(), &stop)
+            };
+            keeper
+                .settle(unknown, builds, verify, &cancel, progress)
+                .await?;
+            maintenance::note_files(dirs, game_id, &keeper, false);
+        }
+        let begin = async {
+            // Both builds' files recorded before any is written: cut off, then finished on a newer
+            // build, the files of this one are still Slatty's to delete.
+            let mut both = keeper.progressed(record);
+            let known: HashSet<String> = both.files.iter().map(|f| f.path.clone()).collect();
+            both.files.extend(
+                plan.record(&install.path)
+                    .files
+                    .into_iter()
+                    .filter(|f| !known.contains(&f.path)),
+            );
+            let note = || {
+                job.save(db)?;
+                both.save(dirs, game_id)
+            };
+            removed =
+                maintenance::remove_obsolete(&dropped, &install.path, &keeper, &cancel, &note)
+                    .await?;
+            Ok(())
+        };
+        Download {
+            source,
+            manifest: &plan.manifest,
+            secrets: &plan.build.secrets,
+            cancel: cancel.clone(),
+            progress,
+            free_space: &installer::free_space,
+            keeper: Some(keeper.clone()),
+        }
+        .update_installed(&plan.files, &install.path, &unchanged, &dropped, begin)
+        .await
     }
-    .update_installed(&plan.files, &install.path, &unchanged, || {
-        job.save(db)?;
-        // Both builds' files recorded before any is written: cut off, then finished on a newer
-        // build, the files of this one are still Slatty's to delete.
-        let mut both = record.clone();
-        let known: HashSet<String> = both.files.iter().map(|f| f.path.clone()).collect();
-        both.files.extend(
-            plan.record(&install.path)
-                .files
-                .into_iter()
-                .filter(|f| !known.contains(&f.path)),
-        );
-        both.save(dirs, game_id)?;
-        removed = crate::maintenance::remove_obsolete(record, &install.path, |rel| {
-            kept.contains(&rel.to_string_lossy().to_lowercase())
-        })?;
-        Ok(())
-    })
     .await;
     let downloaded = match applied {
-        Err(Error::Cancelled) => {
-            if let Some(mut job) = InstallJob::load(db, game_id)? {
-                job.state = crate::maintenance::UPDATE_PAUSED.into();
-                job.save(db)?;
-            }
-            return Err(Error::Cancelled);
-        }
-        other => other?,
+        Ok(downloaded) => downloaded,
+        Err(e) => return Err(maintenance::stopped(db, dirs, game_id, &keeper, e)),
     };
-    EpicInstall::of(game, &plan).save(dirs, &plan.raw_manifest)?;
-    plan.record(&install.path).save(dirs, game_id)?;
-    InstallJob::delete(db, game_id)?;
+    let ended = || {
+        EpicInstall::of(game, &plan).save(dirs, &plan.raw_manifest)?;
+        let mut updated = plan.record(&install.path);
+        updated.files = keeper.stamped(updated.files);
+        updated.save(dirs, game_id)?;
+        InstallJob::delete(db, game_id)
+    };
+    keeper.telling(ended())?;
     Ok(UpdateReport {
         from_version: record.version.clone(),
         to_version: plan.build.build_version.clone(),
         downloaded,
         removed,
+        copies: keeper.copies(),
         resumed: pending.is_some(),
         ..Default::default()
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn check_files<S: ChunkSource>(
     dirs: &Dirs,
     install: &Install,
+    record: &InstallRecord,
     kept: &EpicInstall,
     source: &S,
     repair: bool,
@@ -804,6 +868,7 @@ async fn check_files<S: ChunkSource>(
 ) -> Result<installer::Checked> {
     let manifest = kept.manifest(dirs)?;
     let files = BuildFiles::of(&manifest)?;
+    let keeper = Keeper::new(dirs, &install.game_id, &install.path, &record.files)?;
     let bad = Download {
         source,
         manifest: &manifest,
@@ -811,12 +876,15 @@ async fn check_files<S: ChunkSource>(
         cancel,
         progress,
         free_space: &installer::free_space,
+        keeper: Some(keeper.clone()),
     }
     .check_installed(&files, &install.path, repair)
-    .await?;
+    .await;
+    maintenance::note_files(dirs, &install.game_id, &keeper, bad.is_ok());
     Ok(installer::Checked {
-        bad,
+        bad: keeper.telling(bad)?,
         reused_bytes: 0,
+        copies: keeper.copies(),
     })
 }
 
@@ -961,6 +1029,7 @@ mod tests {
         .await
         .unwrap();
         let kept = EpicInstall::load(&dirs, "epic-Fake").unwrap().unwrap();
+        let record = InstallRecord::load(&dirs, "epic-Fake").unwrap().unwrap();
         std::fs::write(install.path.join("Data/a.pak"), b"[FAKE] damaged").unwrap();
         std::fs::remove_file(install.path.join("Game.exe")).unwrap();
         cdn.asked.lock().unwrap().clear();
@@ -970,6 +1039,7 @@ mod tests {
             check_files(
                 &dirs,
                 &install,
+                &record,
                 &kept,
                 &cdn,
                 repair,
@@ -1108,6 +1178,93 @@ mod tests {
             .unwrap_err();
         assert!(matches!(e, Error::Refused(_)), "{e}");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What the copies of the files the person changed hold, by their place in the game's folder.
+    fn copies(dirs: &Dirs) -> Vec<(PathBuf, Vec<u8>)> {
+        let root = dirs.data.join("backups/games/epic-Fake");
+        let mut found = Vec::new();
+        for time in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+            for rel in ["Game.exe", "Data/a.pak", "Data/b.pak", "Data/c.pak"] {
+                if let Ok(data) = std::fs::read(time.path().join(rel)) {
+                    found.push((PathBuf::from(rel), data));
+                }
+            }
+        }
+        found
+    }
+
+    /// Repairing brings back the build's files; one the person changed is copied to the backups
+    /// before it is replaced. One damaged on the disk, its size and date as Slatty left them, is
+    /// replaced without a copy.
+    #[tokio::test]
+    async fn repairing_an_epic_game_copies_the_files_the_person_changed() {
+        let root = root("repair-changed");
+        let dirs = Dirs::under(&root);
+        let db = Db::in_memory().unwrap();
+        let install = installed_v1(&root, &db, &dirs).await;
+        std::fs::write(install.path.join("Data/a.pak"), b"[FAKE] mod").unwrap();
+        damage(&install.path.join("Data/b.pak"), &content(8, 1000));
+        let (_, cdn, files) = fake_plan(500);
+        let kept = EpicInstall::load(&dirs, "epic-Fake").unwrap().unwrap();
+        let checked = check_files(
+            &dirs,
+            &install,
+            &InstallRecord::load(&dirs, "epic-Fake").unwrap().unwrap(),
+            &kept,
+            &cdn,
+            true,
+            &|_| {},
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(checked.bad.len(), 2);
+        for (name, data) in &files {
+            assert_eq!(&std::fs::read(install.path.join(name)).unwrap(), data);
+        }
+        assert_eq!(
+            copies(&dirs),
+            [("Data/a.pak".into(), b"[FAKE] mod".to_vec())]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An update copies the files the person changed before it replaces or deletes them, and one
+    /// they added where the new build brings its own; those Slatty wrote go without a copy.
+    #[tokio::test]
+    async fn an_epic_update_copies_the_files_the_person_changed() {
+        let root = root("update-changed");
+        let dirs = Dirs::under(&root);
+        let db = Db::in_memory().unwrap();
+        let install = installed_v1(&root, &db, &dirs).await;
+        std::fs::write(install.path.join("Data/b.pak"), b"[FAKE] mod").unwrap();
+        std::fs::write(install.path.join("Data/c.pak"), b"[FAKE] added").unwrap();
+        let (plan, cdn) = plan_of(&v2(), 500, "2.0-[FAKE]");
+        update_to(&db, &dirs, &cdn, plan, CancellationToken::new())
+            .await
+            .unwrap();
+        for (name, data) in &v2() {
+            assert_eq!(&std::fs::read(install.path.join(name)).unwrap(), data);
+        }
+        assert!(!install.path.join("Data/b.pak").exists());
+        assert_eq!(
+            copies(&dirs),
+            [
+                ("Data/b.pak".into(), b"[FAKE] mod".to_vec()),
+                ("Data/c.pak".into(), b"[FAKE] added".to_vec())
+            ],
+            "not a.pak, which the person never touched"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Writes `data` at `path` as a failing disk would: its size and date stay.
+    fn damage(path: &Path, data: &[u8]) {
+        let before = std::fs::metadata(path).unwrap().modified().unwrap();
+        std::fs::write(path, data).unwrap();
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(before).unwrap();
     }
 
     /// A file both builds have alike is taken on its size, not read again (Verify reads it): an
@@ -1372,4 +1529,7 @@ mod tests {
         assert!(id_part("abc123").is_ok());
         assert!(id_part("../x").is_err() && id_part("").is_err());
     }
+
+    /// What the person changed or added, through whole operations on the fake store.
+    mod changed;
 }

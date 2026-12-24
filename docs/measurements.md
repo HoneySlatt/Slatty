@@ -11,6 +11,27 @@ budgets. Those before 2026-12-18 come from the former high tier, a Ryzen 7 5800X
 RX 6900 XT: they are history, never compared with figures from the present one
 ([ADR-0043](adr/0043-a-new-machine-for-the-high-tier.md)).
 
+## Install records with the state of their files (2026-12-24)
+
+What [ADR-0046](adr/0046-game-files-the-person-changed.md) costs at each start of the window, which
+reads every install record. Command: `reading_the_state_of_installed_files`
+([testing.md](testing.md#benchmarks)): 100 games of 2,000 files, the median of 10 readings, 5 runs.
+Machine: the owner's new desktop
+([ADR-0043](adr/0043-a-new-machine-for-the-high-tier.md)).
+
+**Disturbed**: other builds kept the load average between 28 and 56 on 16 threads. The fastest
+reading is the best guess of the true cost; to be taken again on a quiet machine.
+
+| Record | Size, 2,000 files | 100 read: fastest / medians of the runs |
+|---|---|---|
+| Without the files' state | 109 KB (161 KB indented, as before) | 23 ms / 25–44 ms |
+| With it | 177 KB (295 KB indented) | 35 ms / 40–77 ms |
+
+About 0.1 ms more for each game of 2,000 files, on a start whose budget is 95 ms warm
+([ROADMAP.md](ROADMAP.md#quality-bar)). `slatty-measure`'s profile holds no installed game, so its
+start does not show this cost. Comparing 20,000 files with their record, as an uninstall does, takes
+28–79 ms.
+
 ## SQLite 3.53.2 against 3.54.1, by `slatty-measure headless` (2026-11-10)
 
 Whether `rusqlite` 0.41.1, which brought SQLite 3.54.1 for RUSTSEC-2026-0459, changes the start,

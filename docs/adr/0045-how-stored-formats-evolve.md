@@ -41,7 +41,7 @@ save folder as made again once ([CHANGELOG](../../CHANGELOG.md)). Two things wer
 `<data>/secrets/`, which 0.2.0 does not know (going back to it with **Sign-in without the
 keyring** on leaves the person signed out, the sessions still in their files), and the launch
 variables, which 0.2.0 ignores (its games start without them). The first change is near:
-[M5.3](../PLAN.md#m53--game-files-the-person-changed) adds to the install record what tells a file
+[M5.3](../history.md#m53--game-files-the-person-changed) adds to the install record what tells a file
 the person changed.
 
 ADR-0038 already decided part of it: a new state of a job comes only with a migration, so that an

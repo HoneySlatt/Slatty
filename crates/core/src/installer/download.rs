@@ -4,10 +4,12 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use flate2::read::ZlibDecoder;
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use md5::{Digest, Md5};
 use tokio_util::sync::CancellationToken;
 
@@ -15,6 +17,8 @@ use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::galaxy::{ContentSource, Depot, DepotFile, DepotItem};
 use crate::platform::FileAt;
+
+use super::{Copies, Keeper, Seen};
 
 /// The largest chunk accepted. GOG cuts files into chunks of 1 MiB; a manifest saying otherwise is
 /// not trusted with an allocation of the size it gives.
@@ -58,6 +62,27 @@ pub(crate) fn synced_on_write(size: u64) -> bool {
 pub(crate) fn synced(dest: &Path, size: u64) -> bool {
     size >= SYNCED_FROM
         && std::fs::symlink_metadata(dest).is_ok_and(|m| m.is_file() && m.len() == size)
+}
+
+/// What an operation does before it first changes the game's folder (notes itself, deletes the
+/// files the game no longer has), called before each change: it acts once.
+pub(crate) type Begin<'a> = dyn Fn() -> BoxFuture<'a, Result<()>> + Sync + 'a;
+
+/// For an operation with nothing to do then.
+pub(crate) fn nothing_first() -> BoxFuture<'static, Result<()>> {
+    Box::pin(std::future::ready(Ok(())))
+}
+
+/// Refuses to write `needed` bytes, for `what`, where `free` are left, with a margin of 2%.
+pub(crate) fn enough(what: &str, needed: u64, free: u64) -> Result<()> {
+    if needed + needed / 50 > free {
+        return Err(Error::Refused(format!(
+            "not enough disk space{what}: {} needed, {} free",
+            crate::units::size(needed),
+            crate::units::size(free)
+        )));
+    }
+    Ok(())
 }
 
 /// Files to write, keyed by lowercase path: Windows treats differently cased paths as one file.
@@ -156,12 +181,14 @@ pub struct Progress {
 }
 
 /// Result of checking files in place.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Checked {
     /// Files that were missing or wrong (and, when repairing, were replaced).
     pub bad: Vec<PathBuf>,
     /// Bytes of replaced files copied from their previous version instead of downloaded.
     pub reused_bytes: u64,
+    /// The files the person had changed, copied before they were replaced.
+    pub copies: Option<Copies>,
 }
 
 pub struct Download<'a, S> {
@@ -183,7 +210,8 @@ impl<S: ContentSource> Download<'_, S> {
         }
         crate::paths::ensure_dir(partial)?;
         self.check_space(set, partial)?;
-        self.fill(set, partial, true, true, &|| Ok(())).await?;
+        self.fill(set, partial, true, true, None, &nothing_first)
+            .await?;
         for dir in &set.dirs {
             crate::paths::ensure_dir(&partial.join(dir))?;
         }
@@ -196,34 +224,64 @@ impl<S: ContentSource> Download<'_, S> {
         fsutil::sync_filesystem(target)
     }
 
-    /// Checks an installed game in place; with `repair`, re-downloads only the bad files.
+    /// Checks files Slatty keeps for itself (setup files, redistributables) in place; with
+    /// `repair`, downloads the bad ones again. A game's go through `check_game`.
     pub async fn check_installed(
         &self,
         set: &FileSet,
         dir: &Path,
         repair: bool,
     ) -> Result<Checked> {
-        if repair {
-            return self.replace_bad(set, dir, &|| Ok(())).await;
+        self.check_game(set, dir, repair, None).await
+    }
+
+    /// Checks an installed game in place, its right files noted by `keeper`; with `repair`,
+    /// downloads the bad ones again, those the person changed copied first.
+    pub(crate) async fn check_game(
+        &self,
+        set: &FileSet,
+        dir: &Path,
+        repair: bool,
+        keeper: Option<&Arc<Keeper>>,
+    ) -> Result<Checked> {
+        if !repair {
+            return self
+                .fill(set, dir, false, false, keeper, &nothing_first)
+                .await;
         }
-        self.fill(set, dir, false, false, &|| Ok(())).await
+        if let Some(keeper) = keeper {
+            // One that cannot be read can be neither checked nor copied, whatever its size.
+            keeper.readable(set.files.iter().map(|(rel, _)| rel.clone()).collect())?;
+            // Those surely replaced: another file of the right size may be the right one, which
+            // the check below tells. A disk filled by its copy stops the repair before it is.
+            let replaced = set
+                .files
+                .iter()
+                .filter(|(rel, f)| Seen::of(&dir.join(rel)).is_some_and(|s| s.size != f.size()))
+                .map(|(rel, _)| rel.clone())
+                .collect();
+            keeper.ready(replaced, self.needed(set, dir), self.free_space)?;
+        }
+        self.replace_bad(set, dir, keeper, &nothing_first).await
     }
 
     /// Checks an installed game in place and re-downloads its bad files, calling `begin` before
-    /// each one is replaced and each missing folder made.
+    /// each one is downloaded and each missing folder made. `keeper` copies the bad files the
+    /// person changed, right before each is replaced.
     pub(crate) async fn replace_bad(
         &self,
         set: &FileSet,
         dir: &Path,
-        begin: &(dyn Fn() -> Result<()> + Sync),
+        keeper: Option<&Arc<Keeper>>,
+        begin: &Begin<'_>,
     ) -> Result<Checked> {
         self.check_space(set, dir)?;
-        let checked = self.fill(set, dir, true, false, begin).await?;
+        let checked = self.fill(set, dir, true, false, keeper, begin).await?;
         for d in &set.dirs {
             let d = dir.join(d);
             refuse_outside(dir, &d)?;
             if !d.is_dir() {
-                begin()?;
+                begin().await?;
             }
             crate::paths::ensure_dir(&d)?;
         }
@@ -231,6 +289,12 @@ impl<S: ContentSource> Download<'_, S> {
     }
 
     pub(crate) fn check_space(&self, set: &FileSet, dir: &Path) -> Result<()> {
+        enough("", self.needed(set, dir), (self.free_space)(dir)?)
+    }
+
+    /// The bytes writing the files of `set` missing from `dir` takes, those there of another size
+    /// included: each is written whole before it replaces the old one.
+    pub(crate) fn needed(&self, set: &FileSet, dir: &Path) -> u64 {
         let present: u64 = set
             .files
             .iter()
@@ -241,20 +305,12 @@ impl<S: ContentSource> Download<'_, S> {
             })
             .map(|m| m.len())
             .sum();
-        let needed = set.disk_size().saturating_sub(present);
-        let free = (self.free_space)(dir)?;
-        if needed + needed / 50 > free {
-            return Err(Error::Refused(format!(
-                "not enough disk space: {} needed, {} free",
-                crate::units::size(needed),
-                crate::units::size(free)
-            )));
-        }
-        Ok(())
+        set.disk_size().saturating_sub(present)
     }
 
     /// Verifies every file under `dir`; returns those that were missing or wrong.
-    /// With `download`, they are fetched again (atomically replaced), `begin` called before each.
+    /// With `download`, they are fetched again (atomically replaced), `begin` called before each,
+    /// and `keeper` copies what the person has there right before it is replaced.
     /// With `resumed`, `dir` is a partial folder: a file synced there is taken on its size.
     async fn fill(
         &self,
@@ -262,7 +318,8 @@ impl<S: ContentSource> Download<'_, S> {
         dir: &Path,
         download: bool,
         resumed: bool,
-        begin: &(dyn Fn() -> Result<()> + Sync),
+        keeper: Option<&Arc<Keeper>>,
+        begin: &Begin<'_>,
     ) -> Result<Checked> {
         let bad: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
         let reused = AtomicU64::new(0);
@@ -289,9 +346,10 @@ impl<S: ContentSource> Download<'_, S> {
         let network = &network;
 
         // A failed file does not stop the others, so a retry has less to fetch; cancelling stops all,
-        // and so does a full disk, on which the others would fail too once downloaded.
+        // and so does a full disk, on which the others would fail too once downloaded, a file of
+        // the person's that cannot be copied (ADR-0046), and `begin`.
         let first_error: std::sync::Mutex<Option<Error>> = std::sync::Mutex::new(None);
-        let full = AtomicBool::new(false);
+        let stopped = AtomicBool::new(false);
         // Indices rather than borrowed items keep the future provably Send (rustc HRTB limitation).
         futures::stream::iter(0..set.files.len())
             .for_each_concurrent(FILE_CONCURRENCY, |i| {
@@ -300,32 +358,53 @@ impl<S: ContentSource> Download<'_, S> {
                 let first_error = &first_error;
                 let bad = &bad;
                 let reused = &reused;
-                let full = &full;
+                let stopped = &stopped;
                 async move {
                     if self.cancel.is_cancelled() {
                         first_error.lock().unwrap().get_or_insert(Error::Cancelled);
                         return;
                     }
-                    if full.load(Ordering::Relaxed) {
+                    if stopped.load(Ordering::Relaxed) {
                         return;
                     }
                     let result = async {
+                        let seen = Seen::of_file(&dest);
                         let verified = (resumed && synced(&dest, file.size())) || {
                             let (dest, file) = (dest.clone(), file.clone());
                             fsutil::in_background(move || verify_file(&dest, &file)).await?
                         };
                         if verified {
+                            if let Some(keeper) = keeper {
+                                keeper.note(rel, seen);
+                            }
                             report(1, file.size());
                             return Ok(());
                         }
                         bad.lock().unwrap().push(rel.clone());
                         if download {
                             refuse_outside(dir, &dest)?;
-                            begin()?;
-                            let local = self
+                            // Paused while the file was read: nothing changes for it.
+                            if self.cancel.is_cancelled() {
+                                return Err(Error::Cancelled);
+                            }
+                            let begun = begin().await;
+                            begun.inspect_err(|_| stopped.store(true, Ordering::Relaxed))?;
+                            let (tmp, local) = self
                                 .download_file(&dest, file, &|n| report(0, n), network)
                                 .await?;
+                            if let Some(keeper) = keeper {
+                                keeper.keep_in_background(rel).await.inspect_err(|_| {
+                                    stopped.store(true, Ordering::Relaxed);
+                                    let _ = std::fs::remove_file(&tmp);
+                                })?;
+                            }
+                            crate::platform::make_replaceable(&dest)
+                                .and_then(|()| std::fs::rename(&tmp, &dest))
+                                .map_err(|e| Error::io(format!("rename {}", tmp.display()), e))?;
                             reused.fetch_add(local, Ordering::Relaxed);
+                            if let Some(keeper) = keeper {
+                                keeper.note_written(rel);
+                            }
                         }
                         report(1, if download { 0 } else { file.size() });
                         Ok::<(), Error>(())
@@ -333,7 +412,7 @@ impl<S: ContentSource> Download<'_, S> {
                     .await;
                     if let Err(e) = result {
                         if e.is_disk_full() {
-                            full.store(true, Ordering::Relaxed);
+                            stopped.store(true, Ordering::Relaxed);
                         }
                         first_error.lock().unwrap().get_or_insert(e);
                     }
@@ -351,18 +430,19 @@ impl<S: ContentSource> Download<'_, S> {
         Ok(Checked {
             bad,
             reused_bytes: reused.into_inner(),
+            copies: keeper.and_then(|k| k.copies()),
         })
     }
 
-    /// Writes `file` at `dest` atomically; returns the bytes taken from the file already there.
-    /// `network` counts the bytes received.
+    /// Writes `file` beside `dest`, ready to be renamed over it; returns where, and the bytes taken
+    /// from the file already there. `network` counts the bytes received.
     async fn download_file(
         &self,
         dest: &Path,
         file: &DepotFile,
         on_bytes: &(dyn Fn(u64) + Sync),
         network: &AtomicU64,
-    ) -> Result<u64> {
+    ) -> Result<(PathBuf, u64)> {
         if let Some(parent) = dest.parent() {
             crate::paths::ensure_dir(parent)?;
         }
@@ -448,10 +528,7 @@ impl<S: ContentSource> Download<'_, S> {
         if file.is_executable() {
             let _ = crate::platform::set_mode(&tmp, 0o755);
         }
-        crate::platform::make_replaceable(dest)
-            .and_then(|()| std::fs::rename(&tmp, dest))
-            .map_err(|e| Error::io(format!("rename {}", tmp.display()), e))?;
-        Ok(reused)
+        Ok((tmp, reused))
     }
 }
 

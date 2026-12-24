@@ -17,7 +17,7 @@ use super::manifest::{FileEntry, Guid, Manifest};
 use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::http;
-use crate::installer::{Progress, refuse_outside, safe_relative};
+use crate::installer::{Keeper, Progress, Seen, enough, refuse_outside, safe_relative};
 use crate::platform::FileAt;
 
 /// Chunks downloaded at once.
@@ -134,6 +134,9 @@ pub struct Download<'a, S> {
     pub cancel: CancellationToken,
     pub progress: &'a (dyn Fn(Progress) + Send + Sync),
     pub free_space: &'a (dyn Fn(&Path) -> Result<u64> + Send + Sync),
+    /// Told of the files found right and written, and copies those the person changed before they
+    /// are replaced; `None` for a partial folder, which only its download writes.
+    pub(crate) keeper: Option<Arc<Keeper>>,
 }
 
 impl<S: ChunkSource> Download<'_, S> {
@@ -168,35 +171,44 @@ impl<S: ChunkSource> Download<'_, S> {
     ) -> Result<Vec<PathBuf>> {
         let bad = self.bad_files(set, dir, false).await?;
         if repair && !bad.is_empty() {
-            self.check_rewrite_space(set, &bad, dir)?;
+            self.ready_to_write(set, &bad, dir, &[])?;
             self.write(set, &bad, dir).await?;
             fsutil::sync_filesystem(dir)?;
         }
         Ok(bad.into_iter().map(|i| set.files[i].0.clone()).collect())
     }
 
-    /// Brings the files of a game in place to `set`: checks them all, then calls `begin` and writes
-    /// those missing or different. Nothing changes before `begin`; refused when the disk cannot
-    /// hold them. The files written.
+    /// Brings the files of a game in place to `set`: checks them all, then runs `begin`, which
+    /// deletes `dropped`, and writes those missing or different. Nothing changes before `begin`;
+    /// refused then when one the person changed cannot be copied, or when the disk cannot hold the
+    /// copies and the new files. The files written.
     pub async fn update_installed(
         &self,
         set: &BuildFiles,
         dir: &Path,
         unchanged: &HashSet<usize>,
-        begin: impl FnOnce() -> Result<()>,
+        dropped: &[PathBuf],
+        begin: impl Future<Output = Result<()>>,
     ) -> Result<Vec<PathBuf>> {
         let bad = self.bad_files_but(set, dir, false, unchanged).await?;
-        self.check_rewrite_space(set, &bad, dir)?;
-        begin()?;
+        self.ready_to_write(set, &bad, dir, dropped)?;
+        begin.await?;
         self.write(set, &bad, dir).await?;
         fsutil::sync_filesystem(dir)?;
         Ok(bad.into_iter().map(|i| set.files[i].0.clone()).collect())
     }
 
-    /// Refuses writing again the files of `set` at `which` in `dir` when the disk cannot hold it:
-    /// each is written beside the one it replaces, which goes once it is renamed, so the most
-    /// taken is what the files grow by, and the largest one replaced at once.
-    fn check_rewrite_space(&self, set: &BuildFiles, which: &[usize], dir: &Path) -> Result<()> {
+    /// Refuses writing again the files of `set` at `which` in `dir`, and deleting `dropped`, when
+    /// the disk cannot hold it, or as `Keeper::ready` says. Each is written beside the one it
+    /// replaces, which goes once it is renamed, so the most taken is what the files grow by, and
+    /// the largest one replaced at once.
+    fn ready_to_write(
+        &self,
+        set: &BuildFiles,
+        which: &[usize],
+        dir: &Path,
+        dropped: &[PathBuf],
+    ) -> Result<()> {
         let (mut grow, mut largest) = (0u64, 0u64);
         for &i in which {
             let (rel, f) = &set.files[i];
@@ -204,19 +216,13 @@ impl<S: ChunkSource> Download<'_, S> {
             grow += f.size().saturating_sub(old);
             largest = largest.max(old.min(f.size()));
         }
-        self.require(grow + largest, dir)
-    }
-
-    fn require(&self, needed: u64, dir: &Path) -> Result<()> {
-        let free = (self.free_space)(dir)?;
-        if needed + needed / 50 > free {
-            return Err(Error::Refused(format!(
-                "not enough disk space: {} needed, {} free",
-                crate::units::size(needed),
-                crate::units::size(free)
-            )));
-        }
-        Ok(())
+        let needed = grow + largest;
+        let Some(keeper) = &self.keeper else {
+            return enough("", needed, (self.free_space)(dir)?);
+        };
+        let replaced = which.iter().map(|&i| &set.files[i].0);
+        let files = replaced.chain(dropped).cloned().collect();
+        keeper.ready(files, needed, self.free_space)
     }
 
     fn check_space(&self, set: &BuildFiles, dir: &Path) -> Result<()> {
@@ -230,7 +236,8 @@ impl<S: ChunkSource> Download<'_, S> {
             })
             .map(|m| m.len())
             .sum();
-        self.require(set.disk_size().saturating_sub(present), dir)
+        let needed = set.disk_size().saturating_sub(present);
+        enough("", needed, (self.free_space)(dir)?)
     }
 
     async fn fill(&self, set: &BuildFiles, dir: &Path, resumed: bool) -> Result<()> {
@@ -259,7 +266,8 @@ impl<S: ChunkSource> Download<'_, S> {
             .enumerate()
             .map(|(i, (rel, f))| (dir.join(rel), f.sha1, f.size(), unchanged.contains(&i)))
             .collect();
-        let cancel = self.cancel.clone();
+        let rels: Vec<PathBuf> = set.files.iter().map(|(rel, _)| rel.clone()).collect();
+        let (cancel, keeper) = (self.cancel.clone(), self.keeper.clone());
         let (good_tx, mut good_rx) = tokio::sync::mpsc::unbounded_channel();
         let checking = tokio::spawn(fsutil::in_background(move || {
             let mut bad = Vec::new();
@@ -273,8 +281,13 @@ impl<S: ChunkSource> Download<'_, S> {
                 let good = if *unchanged {
                     sized()
                 } else {
-                    (resumed && crate::installer::synced(path, *size))
-                        || verify_file(path, sha1, *size, &cancel)?
+                    let seen = Seen::of_file(path);
+                    let right = (resumed && crate::installer::synced(path, *size))
+                        || verify_file(path, sha1, *size, &cancel)?;
+                    if let Some(keeper) = keeper.as_ref().filter(|_| right) {
+                        keeper.note(&rels[i], seen);
+                    }
+                    right
                 };
                 if good {
                     let _ = good_tx.send(*size);
@@ -346,8 +359,10 @@ impl<S: ChunkSource> Download<'_, S> {
                 }
             })
             .collect();
-        let folder = dir.to_path_buf();
-        let writer = tokio::task::spawn_blocking(move || write_files(&folder, jobs, part_rx));
+        let (folder, keeper) = (dir.to_path_buf(), self.keeper.clone());
+        let writer = tokio::task::spawn_blocking(move || {
+            write_files(&folder, jobs, part_rx, keeper.as_deref())
+        });
 
         let downloads = async {
             let chunk_tx = chunk_tx;
@@ -478,11 +493,13 @@ enum Written {
 }
 
 /// Writes `jobs` in `dir` from the parts handed out, each file beside its place, checked with its
-/// SHA-1, then given its name. Parts that stop coming before a file's end leave nothing of it.
+/// SHA-1, then given its name, the file it replaces copied by `keeper` when the person changed it.
+/// Parts that stop coming before a file's end leave nothing of it.
 fn write_files(
     dir: &Path,
     jobs: Vec<FileJob>,
     mut parts: tokio::sync::mpsc::Receiver<Written>,
+    keeper: Option<&Keeper>,
 ) -> Result<()> {
     for job in jobs {
         let dest = dir.join(&job.rel);
@@ -532,9 +549,17 @@ fn write_files(
         if job.executable {
             let _ = crate::platform::set_mode(&tmp, 0o755);
         }
+        if let Some(keeper) = keeper {
+            keeper
+                .keep(&job.rel)
+                .inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
+        }
         crate::platform::make_replaceable(&dest)
             .and_then(|()| std::fs::rename(&tmp, &dest))
             .map_err(|e| Error::io(format!("rename {}", tmp.display()), e))?;
+        if let Some(keeper) = keeper {
+            keeper.note_written(&job.rel);
+        }
     }
     Ok(())
 }
@@ -569,8 +594,8 @@ impl Cache {
 }
 
 /// Whether `path` holds exactly the file of that SHA-1 and size. One that cannot be read (a bad
-/// sector, no permission) is not: repairing writes it again. Stops when `cancel` is, between
-/// reads.
+/// sector, no permission) is not: repairing writes it again, once the person has moved or deleted
+/// it when they may have changed it (`Keeper::ready`). Stops when `cancel` is, between reads.
 pub fn verify_file(
     path: &Path,
     sha1: &[u8; 20],
@@ -746,6 +771,7 @@ pub(crate) mod tests {
             cancel: CancellationToken::new(),
             progress: &|_| {},
             free_space: &plenty,
+            keeper: None,
         }
         .run(&set, partial, target)
         .await
@@ -875,6 +901,7 @@ pub(crate) mod tests {
             cancel,
             progress: &|_| {},
             free_space: free,
+            keeper: None,
         }
     }
 
@@ -950,7 +977,7 @@ pub(crate) mod tests {
         let full = |_: &Path| Ok(100);
         let dl = download(&newer, &cdn, &secrets, &full, CancellationToken::new());
         let e = dl
-            .update_installed(&set, &game, &HashSet::new(), || Ok(()))
+            .update_installed(&set, &game, &HashSet::new(), &[], async { Ok(()) })
             .await
             .unwrap_err();
         assert!(matches!(e, Error::Refused(_)), "{e}");

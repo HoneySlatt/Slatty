@@ -742,9 +742,11 @@ mod tests {
             dlcs: Vec::new(),
             setup_build: None,
             setup_failures: 0,
+            examined: true,
             files: vec![RecordedFile {
                 path: path.into(),
                 size: 1,
+                modified: None,
             }],
         };
         record("Game_Data\\Plugins\\GalaxyCSharp.dll")

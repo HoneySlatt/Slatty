@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use futures::{SinkExt, Stream};
 use slatty_core::account::Account;
-use slatty_core::installer::Progress;
+use slatty_core::installer::{Copies, Progress};
 
 use crate::{Core, Message, err};
 
@@ -70,10 +70,26 @@ pub async fn tokens_for(core: &Core, user_id: &str) -> Result<slatty_core::auth:
     account.tokens(&core.http).await.map_err(err).cloned()
 }
 
+/// What an operation that changes a game's files tells before it ends.
+pub enum Told {
+    Progress(Progress),
+    /// Copies made of files the person may have changed or added, by an operation that then
+    /// stopped, or by an install; a repair or an update that ends tells them in its result.
+    Copied(Copies),
+}
+
 /// `None` when the user paused the work, else the error to show.
 pub fn paused_or(e: slatty_core::Error) -> Option<String> {
-    match e {
+    match e.cause() {
         slatty_core::Error::Cancelled => None,
-        e => Some(e.to_string()),
+        _ => Some(e.to_string()),
     }
+}
+
+/// `paused_or`, telling first of the copies made before it stopped.
+pub fn stopped(throttle: &Throttle<Told>, e: slatty_core::Error) -> Option<String> {
+    if let Some(copies) = e.copies() {
+        throttle.report_now(Told::Copied(copies.clone()));
+    }
+    paused_or(e)
 }

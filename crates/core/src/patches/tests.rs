@@ -135,6 +135,7 @@ impl Env {
             dlcs: vec![],
             setup_build: None,
             setup_failures: 0,
+            examined: true,
             files: recorded_files(&old_set),
         };
         Env {
@@ -160,6 +161,11 @@ impl Env {
             .collect()
     }
 
+    fn keeper(&self) -> Arc<Keeper> {
+        let dirs = crate::paths::Dirs::under(&self.root.join("app"));
+        Keeper::new(&dirs, "1", &self.root, &self.record.files).unwrap()
+    }
+
     async fn apply(&self) -> Patched {
         apply_all(
             &self.store,
@@ -167,6 +173,7 @@ impl Env {
             &self.set,
             &self.record,
             &self.root,
+            &self.keeper(),
             &CancellationToken::new(),
             &|| Ok(()),
         )
@@ -211,6 +218,7 @@ async fn an_update_downloads_only_the_delta_of_a_patched_file() {
         &env.record,
         &env.root,
         std::slice::from_ref(&env.patch),
+        &env.keeper(),
         &|| Ok(()),
     )
     .await
@@ -308,6 +316,119 @@ async fn a_pipe_in_place_of_a_patched_file_is_passed_over() {
             .files
             .is_empty()
     );
+}
+
+/// The fake store, with something done each time a chunk is asked for.
+struct Hooked<'a>(&'a Store, Box<dyn Fn() + Send + Sync + 'a>);
+
+impl ContentSource for Hooked<'_> {
+    async fn depot_manifest(&self, depot: &Depot) -> Result<Vec<DepotItem>> {
+        self.0.depot_manifest(depot).await
+    }
+
+    async fn chunk(&self, product_id: &str, compressed_md5: &str) -> Result<Vec<u8>> {
+        (self.1)();
+        self.0.chunk(product_id, compressed_md5).await
+    }
+}
+
+/// A patch that writes its result where the person has a file, put there before the update or while
+/// the patch downloads: that file is copied right before it is replaced.
+#[tokio::test]
+async fn a_patch_copies_the_file_the_person_has_where_it_writes() {
+    for before in [true, false] {
+        let mut env = Env::new(&format!("mine-{before}"));
+        env.patch.target = "Data\\level2".into();
+        env.set.files[0].0 = crate::installer::safe_relative("Data/level2").unwrap();
+        let mine = env.root.join("Data/level2");
+        let put = || std::fs::write(&mine, b"[FAKE] my own level").unwrap();
+        if before {
+            put();
+        }
+        let source = Hooked(
+            &env.store,
+            Box::new(|| {
+                if !before {
+                    put();
+                }
+            }),
+        );
+        let keeper = env.keeper();
+        let patched = apply_all(
+            &source,
+            std::slice::from_ref(&env.patch),
+            &env.set,
+            &env.record,
+            &env.root,
+            &keeper,
+            &CancellationToken::new(),
+            &|| Ok(()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(patched.files, [PathBuf::from("Data/level2")]);
+        assert_eq!(std::fs::read(&mine).unwrap(), env.new);
+        let copies = keeper.copies().unwrap();
+        assert_eq!(copies.files, [PathBuf::from("Data/level2")]);
+        assert_eq!(
+            std::fs::read(copies.folder.join("Data/level2")).unwrap(),
+            b"[FAKE] my own level"
+        );
+    }
+}
+
+/// When the copy fails, the patches stop, rather than leave the file to a download whose copy would
+/// fail too.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_copy_that_fails_stops_the_patches() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut env = Env::new("copy-fails");
+    env.patch.target = "Data\\level2".into();
+    env.set.files[0].0 = PathBuf::from("Data/level2");
+    let mine = env.root.join("Data/level2");
+    let put = std::sync::Once::new();
+    let source = Hooked(
+        &env.store,
+        Box::new(|| {
+            put.call_once(|| {
+                std::fs::write(&mine, b"[FAKE] my own level").unwrap();
+                std::fs::set_permissions(&mine, std::fs::Permissions::from_mode(0o000)).unwrap();
+            });
+        }),
+    );
+    let begun = AtomicUsize::new(0);
+    let begin = || {
+        begun.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    };
+    let patches = [env.patch.clone(), env.patch.clone()];
+    let (keeper, cancel) = (env.keeper(), CancellationToken::new());
+    let (set, record, root) = (&env.set, &env.record, &env.root);
+    let stopped = apply_all(
+        &source, &patches, set, record, root, &keeper, &cancel, &begin,
+    )
+    .await;
+    assert!(matches!(stopped, Err(Error::Io { .. })), "{stopped:?}");
+    assert_eq!(begun.load(Ordering::SeqCst), 1);
+    assert_eq!(std::fs::metadata(&mine).unwrap().len(), 19, "still theirs");
+}
+
+/// The old build's own file, found by its content whatever its date, is replaced without a copy.
+#[tokio::test]
+async fn a_patched_file_is_not_copied() {
+    let env = Env::new("not-copied");
+    let keeper = env.keeper();
+    let patches = std::slice::from_ref(&env.patch);
+    let cancel = CancellationToken::new();
+    let (store, set, record, root) = (&env.store, &env.set, &env.record, &env.root);
+    apply_all(store, patches, set, record, root, &keeper, &cancel, &|| {
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(env.file(), env.new);
+    assert!(keeper.copies().is_none());
 }
 
 #[tokio::test]

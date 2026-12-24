@@ -477,6 +477,14 @@ GOG's binary patch when there is one, or its unchanged parts are copied from the
 and only the rest is downloaded; files the new build no longer has are removed, but only those
 Slatty installed.
 
+A file of the game you changed, a mod's for instance, is copied before it is replaced or removed,
+to `~/.local/share/slatty/backups/games/<id>/`, in a folder named after the date and time (UTC); so
+is a file you added where the new build brings one. Slatty says where once the update ends, fails or
+is paused. To put a mod back, copy its files from there, if it suits the new version. Slatty tells a
+changed file by its size and the date of its last change, so a file the game rewrote counts as
+changed too. The first update of a game installed by Slatty 0.2.0 or before first reads the files it
+may replace, to tell those you changed, and takes longer.
+
 An update cut off half way keeps the game from starting until it is finished: it resumes at the
 next start, or with `slatty update <id>`. A paused one waits for **Finish update**, at the top of
 the Library tab, or **Update now** in Manage. One refused or paused before any file changed (not
@@ -499,10 +507,14 @@ slatty content <id> --remove-dlc <id>
 The game's Manage drawer (⋮) offers them for games Slatty installed.
 
 - **Verify** reads every file and checks it against the installed build; **Repair** downloads again
-  only the damaged pieces of the files that are missing or wrong. Both run at the lowest priority,
-  so the desktop and a running game stay responsive.
+  only the damaged pieces of the files that are missing or wrong. A file you changed is one of them:
+  it is copied first, [as an update does](#updates), and the result says where. Both run at the
+  lowest priority, so the desktop and a running game stay responsive.
 - **Uninstall** deletes the files Slatty installed, nothing else: saves, mods or settings
-  in the game folder stay, and are listed. The Wine prefix, where most saves live, stays unless you
+  in the game folder stay, and are listed, and so do the game's files changed since, by you or by
+  the game. Move or delete what is left before installing the game there again. For a game
+  installed by Slatty 0.2.0 or before, it asks you to run **Verify** first, once, so that Slatty can
+  tell which files changed. The Wine prefix, where most saves live, stays unless you
   choose to delete it too; then its `users` folder, Wine's registry files and `C:\ProgramData` are
   copied to the backups first.
 
@@ -965,8 +977,8 @@ Folders follow the XDG variables (`XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG
 | `~/.local/share/slatty/state.db` | Accounts, installed games, sessions, cloud sync history, settings, your changes to games |
 | `~/.local/share/slatty/prefixes/<id>/` | Wine prefixes (most saves live here) |
 | `~/.local/share/slatty/homes/<id>/` | The home folders of isolated games, a Linux game's saves among them. Kept when the game is uninstalled |
-| `~/.local/share/slatty/backups/` | Copies made before any save is replaced or a prefix deleted. Never deleted by Slatty |
-| `~/.local/share/slatty/manifests/<id>.json` | The files installed for each game |
+| `~/.local/share/slatty/backups/` | Copies made before any save is replaced, a prefix deleted, or a game's file you changed replaced or removed (`games/<id>/`). Never deleted by Slatty: delete those you no longer need |
+| `~/.local/share/slatty/manifests/<id>.json` | The files installed for each game, and their size and date |
 | `~/.local/share/slatty/support/<id>/`, `redist/` | GOG's setup files for each game, and the redistributables shared by games |
 | `~/.local/share/slatty/added/` | What each game added by hand starts, and the files unpacked for it |
 | `~/.local/share/slatty/emulated/` | The emulator of each emulated game, and what it is given |
@@ -1003,6 +1015,11 @@ identifiers of its own, and Comet's holds game client identifiers.
 | A cloud conflict blocks the launch | Open the Cloud saves drawer, or `slatty cloud diff <id>` then `slatty cloud sync <id> --prefer local` or `--prefer remote` |
 | A session was cut off (crash, power cut) | The next launch says so. Check `slatty cloud status <id>` before playing |
 | "another operation on this game is running" | An install, update, repair, uninstall, cloud sync or session of that game still runs, maybe from the command line, or the game itself still runs. Wait for it to end |
+| An uninstall answers "verify or update the game first" | Slatty 0.2.0 or before installed the game: run **Verify** once, then uninstall it. If GOG no longer offers its build, update it instead, or run `slatty forget <id>` and delete its folder yourself |
+| "a newer version of Slatty wrote what is kept of this game" | You went back to an older Slatty. Use the newer one to change, uninstall or, when this one cannot read it, play the game |
+| "not enough disk space …", for "the files you may have changed" | Their copies go to `~/.local/share/slatty/backups/`: make room on that disk |
+| "… cannot be copied before it is replaced" | You cannot read that file of the game, so Slatty cannot keep a copy of it. Nothing was changed: move or delete the file, then try again |
+| "another program is writing …" | The game or a tool keeps changing that file while Slatty copies it. Close it, then try again |
 | A download stopped as failed: "is its drive mounted?" | The folder it was going into is gone: mount the drive or share, then **Resume** |
 | The window looks wrong or slow after a graphics driver change | It starts with Vulkan alone once Vulkan was found to drive the graphics card, and goes back to every backend by itself after one start if Vulkan stops working. To choose yourself: `WGPU_BACKEND=vulkan`, `gl` or `vulkan,gl` |
 | Something went wrong without an explanation | Start `slatty` or `slatty-gui` with `SLATTY_LOG=warn` |

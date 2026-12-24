@@ -157,8 +157,9 @@ service, not to the network, but they can show game titles and achievement names
   you only (0700) at every start, and its database each time it is opened (0600): they hold your
   library, play history, save backups and Wine prefixes.
 - **Backups are kept.** Before a save is replaced or deleted, locally or in the cloud, a copy is
-  written to `~/.local/share/slatty/backups/` and flushed to the disk. Slatty never deletes
-  backups; they hold your saves.
+  written to `~/.local/share/slatty/backups/` and flushed to the disk. So is a game's file you
+  changed (a mod's), before a repair or an update replaces or removes it; an uninstall leaves it in
+  place. Slatty never deletes backups; they hold your saves and those files.
 - **Logs** in `~/.local/state/slatty/logs/` hold the last run of each program the launcher starts
   and the two before (`.1`, `.2`; umu's runtime refresh keeps its last run only); a game's logs go
   when it is uninstalled. A game's log records whatever the game prints, which can include

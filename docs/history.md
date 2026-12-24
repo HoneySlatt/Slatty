@@ -134,6 +134,40 @@ size at 10,000 games are not measured.
 
 **Where it stands.** Done 2026-12-24.
 
+### M5.3 — Game files the person changed
+
+**Goal.** Repair, updates and uninstall no longer lose a game file the person changed, such as a
+mod's (finding 1 of the [audit of 2026-11-17](audits/2026-11-17-architecture.md)); the install
+record follows [ADR-0045](adr/0045-how-stored-formats-evolve.md).
+
+**Delivered.** [ADR-0046](adr/0046-game-files-the-person-changed.md), the owner's six choices. The
+install record notes each file's size and date (format 2, readable from 1). A repair or an update,
+of a GOG game for Windows or Linux or of an Epic game, copies a changed file to `backups/games/`
+right before replacing or removing it, and says where, also when it then stops; an uninstall leaves
+it. A game 0.2.0 installed is verified once before it can be uninstalled, and its first update
+compares its files with the builds before copying any. A record a newer Slatty wrote is read without
+being rewritten when it allows it, and refused otherwise, for each operation that would change it.
+No migration was needed, so neither the copy of the database nor the guide's steps for going back
+were built.
+
+**Found.** A test asserted that an uninstall deletes a link put in place of a game's file; it is now
+the person's change and stays, on the owner's go. The record nearly doubled in size: written without
+indentation, it takes about what it took before. The closing review found nine faults in the first
+version, and a second look at the fixes three more; all were fixed before the commit. The main ones:
+files were copied before the download, so a change saved during it was lost; a first update cut
+short was enough to allow an uninstall that deleted part of a game; a failed copy did not always
+stop an update; an operation that failed did not say where its copies were. Two older faults are in
+the [debt](debt.md): a build that turns a linked folder into a real one, and a record the window
+cannot read.
+
+**Figures.** About 0.1 ms more at start for each installed game of 2,000 files, taken on a loaded
+machine ([measurements.md](measurements.md#install-records-with-the-state-of-their-files-2026-12-24)).
+
+**Not verified.** No real GOG or Epic game was repaired, updated or uninstalled: the tests use
+in-memory stores, and the program ran on made-up games. Windows' part ran under Wine only.
+
+**Where it stands.** Done 2026-12-24.
+
 ## Stage 3 — Windows, so far
 
 The milestones of Windows' port done under Stage 3

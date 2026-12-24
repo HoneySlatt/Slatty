@@ -227,6 +227,7 @@ async fn a_pending_setup_waits_for_the_persons_agreement() {
         dlcs: Vec::new(),
         setup_build: None,
         setup_failures: 0,
+        examined: true,
         files: Vec::new(),
     }
     .save(&dirs, GAME_ID)

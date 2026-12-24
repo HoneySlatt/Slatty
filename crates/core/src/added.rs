@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::db::Db;
 use crate::error::{Error, Result};
 use crate::install::{Install, Platform};
-use crate::installer::leads_inside;
+use crate::installer::{Seen, leads_inside};
 use crate::paths::Dirs;
 use crate::runner::Runner;
 
@@ -56,13 +56,12 @@ pub enum UnpackedFile {
 impl UnpackedFile {
     /// `rel` in `folder` as it is now, or `None` when nothing is there.
     fn stamp(folder: &Path, rel: PathBuf) -> Option<UnpackedFile> {
-        let m = std::fs::symlink_metadata(folder.join(&rel)).ok()?;
-        let (mtime, mtime_nsec) = crate::platform::modified(&m);
+        let seen = Seen::of(&folder.join(&rel))?;
         Some(UnpackedFile::Stamped {
             path: rel,
-            size: m.len(),
-            mtime,
-            mtime_nsec,
+            size: seen.size,
+            mtime: seen.modified.0,
+            mtime_nsec: seen.modified.1,
         })
     }
 
@@ -409,27 +408,28 @@ fn next_id(db: &Db, dirs: &Dirs) -> Result<String> {
 }
 
 /// The files of `files`, relative to `folder`, to delete as the game goes: those still as they
-/// were unpacked. One the game rewrote since (a save slot, settings it ships) stays, as do those
-/// of a list that never said how they were. Refused whole when one would lead out of `folder`.
-fn deletable(folder: &Path, files: &[UnpackedFile]) -> Result<Vec<PathBuf>> {
+/// were unpacked, each with that state. One the game rewrote since (a save slot, settings it
+/// ships) stays, as do those of a list that never said how they were. Refused whole when one would
+/// lead out of `folder`.
+fn deletable(folder: &Path, files: &[UnpackedFile]) -> Result<Vec<(PathBuf, Seen)>> {
     let mut out = Vec::new();
     for f in files {
         let rel = crate::installer::safe_relative(&f.path().to_string_lossy())?;
         crate::installer::refuse_outside(folder, &folder.join(&rel))?;
-        let unchanged = match f {
-            UnpackedFile::Stamped {
-                size,
-                mtime,
-                mtime_nsec,
-                ..
-            } => UnpackedFile::stamp(folder, rel.clone()).is_some_and(|now| {
-                matches!(now, UnpackedFile::Stamped { size: s, mtime: m, mtime_nsec: n, .. }
-                    if (s, m, n) == (*size, *mtime, *mtime_nsec))
-            }),
-            UnpackedFile::Bare(_) => false,
-        };
-        if unchanged {
-            out.push(rel);
+        if let UnpackedFile::Stamped {
+            size,
+            mtime,
+            mtime_nsec,
+            ..
+        } = f
+        {
+            let unpacked = Seen {
+                size: *size,
+                modified: (*mtime, *mtime_nsec),
+            };
+            if Seen::of(&folder.join(&rel)) == Some(unpacked) {
+                out.push((rel, unpacked));
+            }
         }
     }
     Ok(out)

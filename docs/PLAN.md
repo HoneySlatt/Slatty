@@ -14,9 +14,10 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 - **During the pause, now** ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md),
   the owner's choice of 2026-12-13): [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content)
   to [M5.4](#m54--a-watch-for-new-versions), two problems of data in 0.2.0, the compatibility of
-  stored formats and a watch for new versions. M5.1 and M5.2 are done
-  ([ADR-0045](adr/0045-how-stored-formats-evolve.md) decides how stored formats evolve); M5.3 is
-  next.
+  stored formats and a watch for new versions. M5.1 to M5.3 are done
+  ([ADR-0045](adr/0045-how-stored-formats-evolve.md) decides how stored formats evolve,
+  [ADR-0046](adr/0046-game-files-the-person-changed.md) what becomes of a game file the person
+  changed); M5.4 is next.
 - **Paused** ([ADR-0025](adr/0025-paused-after-m3-3-until-slime-ui.md)) until uwui's plan opens
   Slatty's port, whole, in uwui's first stage ([ADR-0030](adr/0030-ported-second-onto-uwui.md),
   [ADR-0034](adr/0034-what-slatty-is-to-become.md)). The one new Iced feature during the pause,
@@ -65,8 +66,8 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 | [M5.0](history.md#m50--iceds-figures-measured-again) | Iced's figures measured again by a command, the reference for uwui's port | Done 2026-11-05 |
 | [M5.1](history.md#m51--a-cloud-file-sent-again-with-the-same-content) | A cloud file sent again with the same content is not downloaded again | Done 2026-12-14 |
 | [M5.2](history.md#m52--the-compatibility-of-stored-formats) | How stored formats evolve, decided | Done 2026-12-24 |
-| [M5.3](#m53--game-files-the-person-changed) | Repair, updates and uninstall keep the files the person changed | Next |
-| [M5.4](#m54--a-watch-for-new-versions) | Slatty is told of new versions of Rust, its crates and its flake's inputs | After M5.3 |
+| [M5.3](history.md#m53--game-files-the-person-changed) | Repair, updates and uninstall keep the files the person changed | Done 2026-12-24 |
+| [M5.4](#m54--a-watch-for-new-versions) | Slatty is told of new versions of Rust, its crates and its flake's inputs | Next |
 | [M3.4](#m34--epic-and-steam) | A person plays Epic's and Steam's games on Windows | After Stages 5, 6 and 8 |
 | [M3.5](#m35--games-added-by-hand) | A person adds a game from no store on Windows | After Stages 5, 6 and 8 |
 | [M3.6](#m36--achievements) | Achievements through Comet on Windows | After Stages 5, 6 and 8 |
@@ -78,18 +79,6 @@ Every milestone ends with the definition of done in [`AGENTS.md`](../AGENTS.md#d
 Four milestones before Stage 5, none touching the interface
 ([ADR-0041](adr/0041-data-fixes-and-a-watch-during-the-pause.md)). Each one whose behaviour a person
 sees puts its choices to the owner first.
-
-### M5.3 — Game files the person changed
-
-- **Goal.** Repair, updates and uninstall no longer lose a file the person changed, such as a
-  mod's ([debt](debt.md)). The install record follows
-  [ADR-0045](adr/0045-how-stored-formats-evolve.md): it gets `format` and `readable_from`; a build
-  that does not know a newer record's format reads it without rewriting it when `readable_from`
-  allows, and refuses it otherwise; a field missing from a record an older build wrote is read as
-  unknown. If M5.3 migrates the database, it also builds the copy kept before each migration and
-  the user guide's steps for going back.
-- **Done when.** A test for each of the three operations fails before and passes after, and one
-  for each of ADR-0045's rules it builds; the owner chose what happens to a changed file.
 
 ### M5.4 — A watch for new versions
 

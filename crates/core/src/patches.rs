@@ -5,6 +5,8 @@
 use std::collections::HashMap;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use flate2::read::ZlibDecoder;
 use md5::{Digest, Md5};
@@ -19,7 +21,7 @@ use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::galaxy::{self, Chunk, ContentSource};
 use crate::http;
-use crate::installer::{self, FileSet, InstallRecord};
+use crate::installer::{self, FileSet, InstallRecord, Keeper, Seen};
 use crate::platform::FileAt;
 
 const CONTENT_SYSTEM: &str = "https://content-system.gog.com";
@@ -225,8 +227,15 @@ impl SourceProvider for FileSource {
 }
 
 /// Writes `target` from `source` and the delta, if the result has GOG's MD5. The target is
-/// replaced atomically; nothing changes on any failure.
-pub fn apply(source: &Path, delta: &Path, target: &Path, md5_target: &str) -> Result<()> {
+/// replaced atomically, `keep` called right before; nothing changes on any failure, its own
+/// included.
+fn apply(
+    source: &Path,
+    delta: &Path,
+    target: &Path,
+    md5_target: &str,
+    keep: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let delta = std::fs::File::open(delta)
         .map_err(|e| Error::io(format!("open {}", delta.display()), e))?;
     let file = std::fs::File::open(source)
@@ -260,6 +269,7 @@ pub fn apply(source: &Path, delta: &Path, target: &Path, md5_target: &str) -> Re
         if let Ok(meta) = std::fs::metadata(source) {
             let _ = std::fs::set_permissions(&partial, meta.permissions());
         }
+        keep()?;
         crate::platform::make_replaceable(target)
             .and_then(|()| std::fs::rename(&partial, target))
             .map_err(|e| Error::io(format!("rename {}", partial.display()), e))
@@ -341,14 +351,17 @@ pub struct Patched {
 }
 
 /// Applies every patch whose source is on disk exactly as GOG expects and whose target belongs to
-/// the new build, calling `begin` before each. Other files, and any patch that fails, are left for
-/// the normal download.
-pub async fn apply_all<S: ContentSource>(
+/// the new build, calling `begin` before each, a target the person changed copied by `keeper` right
+/// before it is replaced: when that copy fails, all stops. Other files, and any patch that fails
+/// otherwise, are left for the normal download.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn apply_all<S: ContentSource>(
     source: &S,
     patches: &[FilePatch],
     set: &FileSet,
     old: &InstallRecord,
     dir: &Path,
+    keeper: &Arc<Keeper>,
     cancel: &CancellationToken,
     begin: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<Patched> {
@@ -373,6 +386,7 @@ pub async fn apply_all<S: ContentSource>(
         let (Some(src), Some(dst)) = (sources.get(&lower(&src)), targets.get(&lower(&dst))) else {
             continue;
         };
+        let (source_rel, target) = (src, dst.to_path_buf());
         let (src, dst) = (dir.join(src), dir.join(dst));
         // The game writes its folder: a link there must not lead the patch out of it, and a pipe
         // in place of the old file would never be read to its end.
@@ -382,6 +396,7 @@ pub async fn apply_all<S: ContentSource>(
         {
             continue;
         }
+        let seen = Seen::of_file(&src);
         let md5 = tokio::task::spawn_blocking({
             let src = src.clone();
             move || file_md5(&src)
@@ -391,25 +406,41 @@ pub async fn apply_all<S: ContentSource>(
         if md5.as_deref() != Some(patch.md5_source.as_str()) {
             continue;
         }
+        // The source is the old build's own file, whatever its date: replaced by its new version,
+        // it is not copied.
+        keeper.note(source_rel, seen);
+        // Paused while the file was read: nothing changes for it.
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         begin()?;
         let delta = partial_path(&dst).with_extension("slatty-delta");
+        let uncopied = Arc::new(AtomicBool::new(false));
         let result = async {
             download_delta(source, patch, &delta).await?;
             let (src, dst, delta, md5) =
                 (src, dst.clone(), delta.clone(), patch.md5_target.clone());
-            tokio::task::spawn_blocking(move || apply(&src, &delta, &dst, &md5))
-                .await
-                .expect("patch task panicked")
+            let (keeper, target, uncopied) = (keeper.clone(), target.clone(), uncopied.clone());
+            tokio::task::spawn_blocking(move || {
+                let keep = || {
+                    let kept = keeper.keep(&target);
+                    kept.inspect_err(|_| uncopied.store(true, Ordering::Relaxed))
+                };
+                apply(&src, &delta, &dst, &md5, keep)
+            })
+            .await
+            .expect("patch task panicked")
         }
         .await;
         let _ = std::fs::remove_file(&delta);
         match result {
             Ok(()) => {
-                done.files
-                    .push(dst.strip_prefix(dir).unwrap_or(&dst).to_path_buf());
+                keeper.note_written(&target);
+                done.files.push(target);
                 done.delta_bytes += patch.delta_size();
             }
             Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(e) if uncopied.load(Ordering::Relaxed) => return Err(e),
             Err(e) => tracing::warn!("patch not applied, the file will be downloaded: {e}"),
         }
     }

@@ -342,6 +342,7 @@ mod tests {
             dlcs: Vec::new(),
             setup_build: None,
             setup_failures: 0,
+            examined: true,
             files: Vec::new(),
         }
         .save(&dirs, "epic-Fake")

@@ -132,7 +132,7 @@ The library stays fluid at **10,000 games**
   files), `paths::check_game_id` (GOG requests)
   ([ARCHITECTURE.md](docs/ARCHITECTURE.md#rules-every-part-follows)).
 - A destructive action refuses when something looks wrong, or keeps a copy first.
-- Only files Slatty installed (its install record) are deleted from a game folder.
+- Only files still as Slatty installed them (its install record) are deleted from a game folder.
 - Cloud sync decides by content hashes and per-file history, never dates. Conflicts never resolve
   themselves. Every new case gets a test.
 - The schema changes only by appending to `db::MIGRATIONS`; never edit or reorder a migration.

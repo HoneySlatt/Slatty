@@ -1,8 +1,12 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::Utc;
+use futures::future::BoxFuture;
 use reqwest::Client;
+use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 use crate::auth::Tokens;
@@ -11,15 +15,18 @@ use crate::error::{Error, Result};
 use crate::galaxy::GogContent;
 use crate::install::{Install, Platform};
 use crate::installer::{
-    self, DlcSelection, Download, InstallJob, InstallRecord, Progress, linux, no_longer_offered,
+    self, DlcSelection, Download, InstallJob, InstallRecord, Keeper, Progress, Seen, linux,
+    no_longer_offered,
 };
 use crate::paths::Dirs;
 use crate::session;
+use crate::stored::Access;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UninstallReport {
     pub removed_files: usize,
-    /// Files that slatty did not install (saves, mods, configs), left in place.
+    /// Files that slatty did not install (saves, mods, configs), or that were changed since it
+    /// did, left in place.
     pub kept: Vec<PathBuf>,
     pub folder_removed: bool,
     pub prefix_backup: Option<PathBuf>,
@@ -123,17 +130,18 @@ pub(crate) fn back_up_prefix(dirs: &Dirs, game_id: &str, prefix: &Path) -> Resul
     Ok(saved)
 }
 
-/// Deletes `files` (relative, checked safe) from `root`, never through a link that leads out of
-/// it, then the folders they leave empty, and `root` itself once nothing else is left in it.
+/// Deletes `files` (relative, checked safe) from `root`, each while it is still in the state
+/// given, never through a link that leads out of it, then the folders they leave empty, and `root`
+/// itself once nothing else is left in it.
 pub(crate) fn delete_listed(
     root: &Path,
-    files: &[PathBuf],
+    files: &[(PathBuf, Seen)],
     report: &mut UninstallReport,
 ) -> Result<()> {
-    for rel in files {
+    for (rel, as_left) in files {
         let path = root.join(rel);
         installer::refuse_outside(root, &path)?;
-        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() || m.is_symlink()) {
+        if Seen::of(&path) == Some(*as_left) {
             crate::platform::make_replaceable(&path)
                 .and_then(|()| crate::platform::remove_file_or_link(&path))
                 .map_err(|e| Error::io(format!("delete {}", path.display()), e))?;
@@ -164,8 +172,10 @@ pub(crate) fn delete_listed(
     Ok(())
 }
 
-/// Removes the files slatty installed and keeps everything else. The Wine prefix (where most
-/// saves live) is deleted only on request, after its `users` folder is copied to the backups.
+/// Removes the files slatty installed and keeps everything else, those changed since included
+/// (ADR-0046). Refused when nothing tells which were, for a game an older Slatty installed, until
+/// a whole Verify, repair or update has looked at its files. The Wine prefix (where most saves
+/// live) is deleted only on request, after its `users` folder is copied to the backups.
 pub fn uninstall(
     db: &Db,
     dirs: &Dirs,
@@ -173,6 +183,7 @@ pub fn uninstall(
     delete_prefix: bool,
 ) -> Result<UninstallReport> {
     let _busy = crate::lock::game(dirs, game_id)?;
+    installer::check_writable(dirs, game_id)?;
     let (install, record) = installed_by_slatty(db, dirs, game_id)?;
     let prefix = install.runner.prefix().filter(|_| delete_prefix);
     // Exactly the prefix made for this game: a path below the prefixes folder can also name the
@@ -197,13 +208,25 @@ pub fn uninstall(
     for rel in &files {
         installer::refuse_outside(root, &root.join(rel))?;
     }
+    if !record.examined && files.iter().any(|rel| Seen::of(&root.join(rel)).is_some()) {
+        return Err(Error::Refused(format!(
+            "an older version of Slatty installed {} without noting its files, so those you \
+             changed cannot be told: verify or update the game first, then uninstall it",
+            install.title
+        )));
+    }
+    let as_left: Vec<(PathBuf, Seen)> = files
+        .into_iter()
+        .zip(&record.files)
+        .filter_map(|(rel, f)| Some((rel, f.seen()?)))
+        .collect();
     // The saves in the prefix are copied first too: a backup that fails deletes nothing.
     if let Some(prefix) = prefix {
         report.prefix_backup = back_up_prefix(dirs, game_id, prefix)?;
     }
     // Its install's mark, when the install could not delete it, is Slatty's own file too.
     let _ = std::fs::remove_file(root.join(installer::STAGED_MARK));
-    delete_listed(root, &files, &mut report)?;
+    delete_listed(root, &as_left, &mut report)?;
 
     if let Some(prefix) = prefix
         && prefix.exists()
@@ -234,6 +257,7 @@ pub fn forget(db: &Db, dirs: &Dirs, game_id: &str) -> Result<Install> {
         )));
     }
     let _busy = crate::lock::game(dirs, game_id)?;
+    installer::check_writable(dirs, game_id)?;
     let install = Install::get(db, game_id)?
         .ok_or_else(|| Error::NotFound(format!("{game_id} is not installed")))?;
     Install::remove(db, game_id)?;
@@ -245,7 +269,9 @@ pub fn forget(db: &Db, dirs: &Dirs, game_id: &str) -> Result<Install> {
 }
 
 /// Verifies an installed game against the build it was installed from; with `repair`,
-/// bad or missing files are downloaded again. Returns the files that were not right.
+/// bad or missing files are downloaded again, those the person changed copied to the backups
+/// first. Returns the files that were not right. The files found right are noted in the install
+/// record, unless a newer Slatty wrote it: that one is verified all the same, not repaired.
 #[allow(clippy::too_many_arguments)]
 pub async fn check(
     db: &Db,
@@ -258,6 +284,9 @@ pub async fn check(
     cancel: CancellationToken,
 ) -> Result<installer::Checked> {
     let _busy = crate::lock::game(dirs, game_id)?;
+    if repair {
+        installer::check_writable(dirs, game_id)?;
+    }
     let (install, record) = installed_by_slatty(db, dirs, game_id)?;
     folder_present(&install)?;
     if update_pending(db, game_id)?.is_some() {
@@ -265,40 +294,94 @@ pub async fn check(
             "an update is unfinished; run the update again first".into(),
         ));
     }
-    let dlcs = DlcSelection::Only(record.dlcs.clone());
-    let plan = installer::plan_for(
-        http,
-        tokens,
-        game_id,
-        install.platform,
-        Some(&record.language),
-        Some(&record.build_id),
-        &dlcs,
-    )
-    .await
-    .map_err(installed_build_gone)?;
-    if plan.platform == Platform::Linux {
+    let plan = installed_plan(http, tokens, &install, &record)
+        .await
+        .map_err(installed_build_gone)?;
+    let keeper = Keeper::new(dirs, game_id, &install.path, &record.files)?;
+    let checked = if plan.platform == Platform::Linux {
         let source = linux_source(http, tokens, dirs, &plan);
         let set = linux::LinuxSet::new(&plan.linux)?;
-        return linux::LinuxDownload {
+        linux::LinuxDownload {
             source: &source,
             cancel,
             progress,
             free_space: &installer::free_space,
         }
-        .check_installed(&set, &install.path, repair)
-        .await;
-    }
-    let source = GogContent::new(http.clone(), tokens.clone(), dirs);
-    let set = installer::collect_files(&source, &plan.depots).await?;
-    Download {
-        source: &source,
-        cancel,
-        progress,
-        free_space: &installer::free_space,
-    }
-    .check_installed(&set, &install.path, repair)
+        .check_game(&set, &install.path, repair, Some(&keeper))
+        .await
+    } else {
+        let source = GogContent::new(http.clone(), tokens.clone(), dirs);
+        let set = installer::collect_files(&source, &plan.depots).await?;
+        Download {
+            source: &source,
+            cancel,
+            progress,
+            free_space: &installer::free_space,
+        }
+        .check_game(&set, &install.path, repair, Some(&keeper))
+        .await
+    };
+    note_files(dirs, game_id, &keeper, checked.is_ok());
+    keeper.telling(checked)
+}
+
+/// What GOG offers of the build a game is installed from.
+async fn installed_plan(
+    http: &Client,
+    tokens: &Tokens,
+    install: &Install,
+    record: &InstallRecord,
+) -> Result<installer::InstallPlan> {
+    installer::plan_for(
+        http,
+        tokens,
+        &install.game_id,
+        install.platform,
+        Some(&record.language),
+        Some(&record.build_id),
+        &DlcSelection::Only(record.dlcs.clone()),
+    )
     .await
+}
+
+/// Writes in the install record what `keeper` noted, after a check, `whole` when it looked at every
+/// file, or an operation that stopped half-way. Not over a newer Slatty's; a failure is only
+/// logged, as a file not noted is taken as one the person may have changed.
+pub(crate) fn note_files(dirs: &Dirs, game_id: &str, keeper: &Keeper, whole: bool) {
+    let saved = || -> Result<()> {
+        if installer::access(dirs, game_id)? == Access::Write
+            && let Some(record) = InstallRecord::load(dirs, game_id)?
+        {
+            let mut noted = keeper.progressed(&record);
+            noted.examined |= whole;
+            if noted != record {
+                noted.save(dirs, game_id)?;
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = saved() {
+        tracing::warn!("the state of {game_id}'s files was not noted: {e}");
+    }
+}
+
+/// Leaves an update that stopped on `error` to be resumed: what it wrote is noted, and that it was
+/// paused when it was on request. Returns the error to give, which tells of the copies made.
+pub(crate) fn stopped(db: &Db, dirs: &Dirs, game_id: &str, keeper: &Keeper, error: Error) -> Error {
+    note_files(dirs, game_id, keeper, false);
+    let paused = || -> Result<()> {
+        // No job when it stopped before any file changed: the game is as it was.
+        if let Some(mut job) = InstallJob::load(db, game_id)?.filter(InstallJob::is_update) {
+            job.state = UPDATE_PAUSED.into();
+            job.save(db)?;
+        }
+        Ok(())
+    };
+    let error = match error {
+        Error::Cancelled => paused().err().unwrap_or(Error::Cancelled),
+        error => error,
+    };
+    keeper.telling::<()>(Err(error)).unwrap_err()
 }
 
 fn linux_source(
@@ -402,8 +485,10 @@ pub fn auto_update_candidates(db: &Db, dirs: &Dirs) -> Result<Vec<String>> {
     }
     let mut ids = Vec::new();
     for install in Install::list(db)? {
-        // A record that cannot be read leaves that game out; its update would fail anyway.
+        // A record that cannot be read, or that a newer Slatty wrote, leaves that game out; its
+        // update would fail anyway.
         if matches!(InstallRecord::load(dirs, &install.game_id), Ok(Some(_)))
+            && matches!(installer::access(dirs, &install.game_id), Ok(Access::Write))
             && !crate::settings::held_back(db, &install.game_id)?
         {
             ids.push(install.game_id);
@@ -421,18 +506,9 @@ pub async fn content_options(
     game_id: &str,
 ) -> Result<installer::InstallPlan> {
     let (install, record) = installed_by_slatty(db, dirs, game_id)?;
-    let dlcs = DlcSelection::Only(record.dlcs.clone());
-    installer::plan_for(
-        http,
-        tokens,
-        game_id,
-        install.platform,
-        Some(&record.language),
-        Some(&record.build_id),
-        &dlcs,
-    )
-    .await
-    .map_err(installed_build_gone)
+    installed_plan(http, tokens, &install, &record)
+        .await
+        .map_err(installed_build_gone)
 }
 
 fn installed_build_gone(e: Error) -> Error {
@@ -463,13 +539,16 @@ pub struct UpdateReport {
     pub patched: Vec<PathBuf>,
     pub patch_bytes: u64,
     pub removed: Vec<PathBuf>,
+    /// The files the person had changed, copied before they were replaced or removed.
+    pub copies: Option<installer::Copies>,
     /// An earlier unfinished change was completed instead of the requested one.
     pub resumed: bool,
 }
 
 /// Changes an installed game in place (newer build, other language, other DLC): files that are
 /// missing or differ are downloaded and atomically replaced, files slatty installed that are no
-/// longer needed are removed, and nothing else in the folder is touched. An unfinished change is
+/// longer needed are removed, and nothing else in the folder is touched. What the person changed
+/// of them is copied to the backups first (ADR-0046). An unfinished change is
 /// always completed first, with the build, language and DLC it started with.
 #[allow(clippy::too_many_arguments)]
 pub async fn reconfigure(
@@ -483,6 +562,7 @@ pub async fn reconfigure(
     cancel: CancellationToken,
 ) -> Result<UpdateReport> {
     let _busy = crate::lock::game(dirs, game_id)?;
+    installer::check_writable(dirs, game_id)?;
     let (install, record) = installed_by_slatty(db, dirs, game_id)?;
     folder_present(&install)?;
     let pending = InstallJob::load(db, game_id)?.filter(InstallJob::is_update);
@@ -571,6 +651,7 @@ pub async fn reconfigure(
         }
         job.save(db)
     };
+    let keeper = Keeper::new(dirs, game_id, &install.path, &record.files)?;
     let (applied, files) = if plan.platform == Platform::Linux {
         let source = linux_source(http, tokens, dirs, &plan);
         let set = linux::LinuxSet::new(&plan.linux)?;
@@ -580,26 +661,41 @@ pub async fn reconfigure(
             progress,
             free_space: &installer::free_space,
         };
-        let applied = apply_linux_update(&dl, &set, &record, &install.path, &begin).await;
+        let applied = async {
+            dl.check_space(&set, &install.path)?;
+            let unknown = unknown_files(&keeper, &record, set.paths())?;
+            if !unknown.is_empty() {
+                let installed =
+                    match offered(installed_plan(http, tokens, &install, &record).await)? {
+                        Some(plan) => offered(linux::LinuxSet::new(&plan.linux))?,
+                        None => None,
+                    };
+                let by_path = |set: &linux::LinuxSet| {
+                    let files = set.files.iter();
+                    files.map(|f| (f.path.clone(), f.entry.clone())).collect()
+                };
+                let builds = installed.iter().chain([&set]).map(by_path).collect();
+                keeper
+                    .settle(unknown, builds, linux::verify_file, &dl.cancel, progress)
+                    .await?;
+                note_files(dirs, game_id, &keeper, false);
+            }
+            apply_linux_update(&dl, &set, &record, &install.path, &keeper, &begin).await
+        }
+        .await;
         (applied, set.recorded_files())
     } else {
         windows_reconfigure(
-            dirs, http, tokens, game_id, &plan, &record, &install, &selected, progress, cancel,
+            dirs, http, tokens, &plan, &record, &install, &selected, &keeper, progress, cancel,
             &begin,
         )
         .await?
     };
     let report = match applied {
-        Err(Error::Cancelled) => {
-            if let Some(mut job) = InstallJob::load(db, game_id)? {
-                job.state = UPDATE_PAUSED.into();
-                job.save(db)?;
-            }
-            return Err(Error::Cancelled);
-        }
-        other => other?,
+        Ok(report) => report,
+        Err(e) => return Err(stopped(db, dirs, game_id, &keeper, e)),
     };
-    InstallRecord {
+    let updated = InstallRecord {
         build_id: plan.build.build_id.clone(),
         version: plan.build.version_name.clone(),
         language: plan.language.clone(),
@@ -607,10 +703,11 @@ pub async fn reconfigure(
         dlcs: selected,
         setup_build: None,
         setup_failures: 0,
-        files,
-    }
-    .save(dirs, game_id)?;
-    InstallJob::delete(db, game_id)?;
+        examined: true,
+        files: keeper.stamped(files),
+    };
+    let ended = updated.save(dirs, game_id);
+    keeper.telling(ended.and_then(|()| InstallJob::delete(db, game_id)))?;
     Ok(UpdateReport {
         from_version: record.version,
         to_version: plan.build.version_name,
@@ -626,15 +723,16 @@ async fn windows_reconfigure(
     dirs: &Dirs,
     http: &Client,
     tokens: &Tokens,
-    game_id: &str,
     plan: &installer::InstallPlan,
     record: &InstallRecord,
     install: &Install,
     selected: &[String],
+    keeper: &Arc<Keeper>,
     progress: &(dyn Fn(Progress) + Send + Sync),
     cancel: CancellationToken,
     begin: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<(Result<UpdateReport>, Vec<installer::RecordedFile>)> {
+    let game_id = install.game_id.as_str();
     let source = GogContent::new(http.clone(), tokens.clone(), dirs);
     let set = installer::collect_files(&source, &plan.depots).await?;
     let dl = Download {
@@ -643,29 +741,51 @@ async fn windows_reconfigure(
         progress,
         free_space: &installer::free_space,
     };
-    let patches = if plan.build.build_id == record.build_id {
-        Vec::new()
-    } else {
-        let mut products = vec![game_id.to_string()];
-        products.extend(selected.iter().cloned());
-        crate::patches::find(
-            http,
-            tokens,
-            game_id,
-            &record.build_id,
-            &plan.build.build_id,
-            &plan.language,
-            &products,
-        )
-        .await
-        .unwrap_or_else(|e| {
-            tracing::warn!("no binary patch used: {e}");
-            None
-        })
-        .unwrap_or_default()
-    };
     let applied = async {
-        let report = apply_update(&dl, &set, record, &install.path, &patches, begin).await?;
+        dl.check_space(&set, &install.path)?;
+        let new = set.files.iter().map(|(p, _)| p.as_path());
+        let unknown = unknown_files(keeper, record, new)?;
+        if !unknown.is_empty() {
+            let installed = match offered(installed_plan(http, tokens, install, record).await)? {
+                Some(plan) => offered(installer::collect_files(&source, &plan.depots).await)?,
+                None => None,
+            };
+            let by_path = |set: &installer::FileSet| set.files.iter().cloned().collect();
+            let builds = installed.iter().chain([&set]).map(by_path).collect();
+            keeper
+                .settle(
+                    unknown,
+                    builds,
+                    installer::verify_file,
+                    &dl.cancel,
+                    progress,
+                )
+                .await?;
+            note_files(dirs, game_id, keeper, false);
+        }
+        let patches = if plan.build.build_id == record.build_id {
+            Vec::new()
+        } else {
+            let mut products = vec![game_id.to_string()];
+            products.extend(selected.iter().cloned());
+            crate::patches::find(
+                http,
+                tokens,
+                game_id,
+                &record.build_id,
+                &plan.build.build_id,
+                &plan.language,
+                &products,
+            )
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("no binary patch used: {e}");
+                None
+            })
+            .unwrap_or_default()
+        };
+        let report =
+            apply_update(&dl, &set, record, &install.path, &patches, keeper, begin).await?;
         dl.check_installed(
             &set.support_set(),
             &installer::support_dir(dirs, game_id),
@@ -678,46 +798,81 @@ async fn windows_reconfigure(
     Ok((applied, installer::recorded_files(&set)))
 }
 
-/// Brings the files under `dir` from `old` to `set`. `begin` is called once: just before the first
-/// file changes, or once every file is checked when none has to.
+/// The files a change from `record` to a build of `new` files may replace or remove that nothing
+/// says to be as Slatty left them.
+pub(crate) fn unknown_files<'a>(
+    keeper: &Keeper,
+    record: &InstallRecord,
+    new: impl Iterator<Item = &'a Path>,
+) -> Result<Vec<PathBuf>> {
+    let mut files = record
+        .files
+        .iter()
+        .map(|f| installer::safe_relative(&f.path))
+        .collect::<Result<Vec<_>>>()?;
+    files.extend(new.map(Path::to_path_buf));
+    Ok(keeper.unknown(files))
+}
+
+/// `asked`, what GOG says of the installed build, or `None` when it does not offer it any more:
+/// the files nothing tells of are then taken as the person's. Not reaching GOG for now is an error,
+/// rather than a copy of every file replaced.
+fn offered<T>(asked: Result<T>) -> Result<Option<T>> {
+    match asked {
+        Ok(found) => Ok(Some(found)),
+        Err(e) if e.is_temporary() => Err(e),
+        Err(e) => {
+            tracing::warn!("the installed build cannot be compared with: {e}");
+            Ok(None)
+        }
+    }
+}
+
+/// Brings the files under `dir` from `old` to `set`, those the person changed copied by `keeper`
+/// right before they go. Refused before anything changes when one of those cannot be copied, or
+/// when the disk cannot hold the copies and the new files. `begin` is called once: just before the
+/// first file changes, or once every file is checked when none has to.
 pub(crate) async fn apply_update<S: crate::galaxy::ContentSource>(
     dl: &Download<'_, S>,
     set: &installer::FileSet,
     old: &InstallRecord,
     dir: &Path,
     patches: &[crate::patches::FilePatch],
+    keeper: &Arc<Keeper>,
     begin: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<UpdateReport> {
-    // Refused before anything changes when the disk cannot hold the new files.
-    dl.check_space(set, dir)?;
+    let at_stake = unknown_files(keeper, old, set.files.iter().map(|(p, _)| p.as_path()))?;
+    keeper.ready(at_stake, dl.needed(set, dir), dl.free_space)?;
     let begin = once(begin);
-    let patched =
-        crate::patches::apply_all(dl.source, patches, set, old, dir, &dl.cancel, &begin).await?;
+    let patched = crate::patches::apply_all(
+        dl.source, patches, set, old, dir, keeper, &dl.cancel, &begin,
+    )
+    .await?;
     // Windows sees differently cased paths as one file.
     let kept: HashSet<String> = set
         .files
         .iter()
         .map(|(p, _)| p.to_string_lossy().to_lowercase())
         .collect();
-    let removed = std::sync::Mutex::new(Vec::new());
-    // The files the game no longer has go just before the first new file or folder is made (after
-    // the patches, which can read them): a file can become a folder, or a folder a file.
-    let remove = || {
-        begin()?;
-        *removed.lock().unwrap() = remove_obsolete(old, dir, |rel| {
-            kept.contains(&rel.to_string_lossy().to_lowercase())
-        })?;
-        Ok(())
+    let dropped = obsolete(old, |rel| {
+        kept.contains(&rel.to_string_lossy().to_lowercase())
+    })?;
+    // They go just before the first new file or folder is made (after the patches, which can read
+    // them): a file can become a folder, or a folder a file.
+    let (removed, tried) = (OnceCell::new(), AtomicBool::new(false));
+    let clear = || -> BoxFuture<'_, Result<()>> {
+        let remove = remove_obsolete(&dropped, dir, keeper, &dl.cancel, &begin);
+        Box::pin(remove_once(&removed, &tried, remove))
     };
-    let clear = once(&remove);
-    let checked = dl.replace_bad(set, dir, &clear).await?;
-    clear()?;
+    let checked = dl.replace_bad(set, dir, Some(keeper), &clear).await?;
+    clear().await?;
     Ok(UpdateReport {
         downloaded: checked.bad,
         reused_bytes: checked.reused_bytes,
         patched: patched.files,
         patch_bytes: patched.delta_bytes,
-        removed: std::mem::take(&mut removed.lock().unwrap()),
+        removed: removed.into_inner().unwrap_or_default(),
+        copies: keeper.copies(),
         ..Default::default()
     })
 }
@@ -728,30 +883,44 @@ pub(crate) async fn apply_linux_update<S: linux::Source>(
     set: &linux::LinuxSet,
     old: &InstallRecord,
     dir: &Path,
+    keeper: &Arc<Keeper>,
     begin: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<UpdateReport> {
-    dl.check_space(set, dir)?;
-    let kept: HashSet<&Path> = set
-        .files
-        .iter()
-        .chain(&set.links)
-        .map(|f| f.path.as_path())
-        .collect();
-    let removed = std::sync::Mutex::new(Vec::new());
+    let at_stake = unknown_files(keeper, old, set.paths())?;
+    keeper.ready(at_stake, dl.needed(set, dir), dl.free_space)?;
+    let kept: HashSet<&Path> = set.paths().collect();
+    let dropped = obsolete(old, |rel| kept.contains(rel))?;
     // As in `apply_update`, before the first new file, folder or link is made.
-    let remove = || {
-        begin()?;
-        *removed.lock().unwrap() = remove_obsolete(old, dir, |rel| kept.contains(rel))?;
-        Ok(())
+    let (removed, tried) = (OnceCell::new(), AtomicBool::new(false));
+    let clear = || -> BoxFuture<'_, Result<()>> {
+        let remove = remove_obsolete(&dropped, dir, keeper, &dl.cancel, begin);
+        Box::pin(remove_once(&removed, &tried, remove))
     };
-    let clear = once(&remove);
-    let checked = dl.replace_bad(set, dir, &clear).await?;
-    clear()?;
+    let checked = dl.replace_bad(set, dir, Some(keeper), &clear).await?;
+    clear().await?;
     Ok(UpdateReport {
         downloaded: checked.bad,
-        removed: std::mem::take(&mut removed.lock().unwrap()),
+        removed: removed.into_inner().unwrap_or_default(),
+        copies: keeper.copies(),
         ..Default::default()
     })
+}
+
+/// Fills `removed` with what `remove` gives, for the first caller; the others wait for it. When it
+/// fails it is not tried again by those that waited, one for each file of the build: the update has
+/// stopped, on the error the first caller got.
+async fn remove_once(
+    removed: &OnceCell<Vec<PathBuf>>,
+    tried: &AtomicBool,
+    remove: impl Future<Output = Result<Vec<PathBuf>>>,
+) -> Result<()> {
+    let once = || async {
+        if tried.swap(true, Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        remove.await
+    };
+    removed.get_or_try_init(once).await.map(drop)
 }
 
 /// `begin`, run by the first call only, or by the next ones until it succeeds.
@@ -767,41 +936,62 @@ fn once(begin: &(dyn Fn() -> Result<()> + Sync)) -> impl Fn() -> Result<()> + Sy
     }
 }
 
-/// Deletes the files slatty installed before that the game no longer has, and the folders they
-/// leave empty.
-pub(crate) fn remove_obsolete(
-    old: &InstallRecord,
-    dir: &Path,
-    kept: impl Fn(&Path) -> bool,
-) -> Result<Vec<PathBuf>> {
-    let files = old
+/// The files `old` lists that are not `kept`: those the game no longer has.
+pub(crate) fn obsolete(old: &InstallRecord, kept: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>> {
+    let mut files = old
         .files
         .iter()
         .map(|f| installer::safe_relative(&f.path))
         .collect::<Result<Vec<_>>>()?;
-    let files: Vec<_> = files.into_iter().filter(|rel| !kept(rel)).collect();
-    for rel in &files {
+    files.retain(|rel| !kept(rel));
+    Ok(files)
+}
+
+/// Deletes `files`, which the game no longer has (`obsolete`), and the folders they leave empty,
+/// each that the person changed copied by `keeper` right before. `begin` is called before the
+/// first. Stops between two files when `cancel` is.
+pub(crate) async fn remove_obsolete(
+    files: &[PathBuf],
+    dir: &Path,
+    keeper: &Arc<Keeper>,
+    cancel: &CancellationToken,
+    begin: &(dyn Fn() -> Result<()> + Sync),
+) -> Result<Vec<PathBuf>> {
+    for rel in files {
         installer::refuse_outside(dir, &dir.join(rel))?;
     }
-    let mut removed = Vec::new();
-    for rel in files {
-        let path = dir.join(&rel);
-        installer::refuse_outside(dir, &path)?;
-        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() || m.is_symlink()) {
-            crate::platform::make_replaceable(&path)
-                .and_then(|()| crate::platform::remove_file_or_link(&path))
-                .map_err(|e| Error::io(format!("delete {}", path.display()), e))?;
-            removed.push(rel.clone());
-            let mut parent = path.parent();
-            while let Some(p) = parent.filter(|p| *p != dir) {
-                if std::fs::remove_dir(p).is_err() {
-                    break;
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    begin()?;
+    let (files, dir) = (files.to_vec(), dir.to_path_buf());
+    let (keeper, cancel) = (keeper.clone(), cancel.clone());
+    crate::fsutil::in_background(move || {
+        let mut removed = Vec::new();
+        for rel in files {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let path = dir.join(&rel);
+            installer::refuse_outside(&dir, &path)?;
+            keeper.keep(&rel)?;
+            if Seen::of(&path).is_some() {
+                crate::platform::make_replaceable(&path)
+                    .and_then(|()| crate::platform::remove_file_or_link(&path))
+                    .map_err(|e| Error::io(format!("delete {}", path.display()), e))?;
+                removed.push(rel);
+                let mut parent = path.parent();
+                while let Some(p) = parent.filter(|p| *p != dir) {
+                    if std::fs::remove_dir(p).is_err() {
+                        break;
+                    }
+                    parent = p.parent();
                 }
-                parent = p.parent();
             }
         }
-    }
-    Ok(removed)
+        Ok(removed)
+    })
+    .await
 }
 
 fn remove_empty_dirs(dir: &Path) -> Result<bool> {
@@ -910,11 +1100,14 @@ mod tests {
                     dlcs: vec![],
                     setup_build: None,
                     setup_failures: 0,
+                    examined: true,
                     files: ["Game.exe", "data/a.pak"]
                         .iter()
                         .map(|p| RecordedFile {
                             path: p.to_string(),
                             size: 3,
+                            modified: Seen::of(&root.join("games/Game").join(p))
+                                .map(|s| s.modified),
                         })
                         .collect(),
                 }
@@ -943,8 +1136,6 @@ mod tests {
         assert!(Install::get(&env.db, "1").unwrap().is_some());
     }
 
-    /// A file the game installed, replaced with a link to a folder out of it (a junction on
-    /// Windows): uninstalling deletes the link, never what it leads to.
     /// A file of the game left read-only (by the game or its setup) is uninstalled all the same,
     /// on Windows too, which refuses to delete a read-only file: never a folder half deleted
     /// with the game still installed.
@@ -962,28 +1153,35 @@ mod tests {
         assert!(Install::get(&env.db, "1").unwrap().is_none());
     }
 
+    /// A file the game installed, replaced with a link to a folder out of it (a junction on
+    /// Windows): the person's change, which uninstalling leaves, as what it leads to.
     #[test]
-    fn a_link_in_place_of_an_installed_file_is_deleted_not_followed() {
+    fn a_link_in_place_of_an_installed_file_stays_and_is_not_followed() {
         let env = Env::new("linked-file", true);
         let outside = env.root.join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("kept"), b"kept").unwrap();
         std::fs::remove_file(env.game().join("Game.exe")).unwrap();
         crate::platform::link_folder(&outside, &env.game().join("Game.exe"));
-        uninstall(&env.db, &env.dirs, "1", false).unwrap();
-        assert!(std::fs::symlink_metadata(env.game().join("Game.exe")).is_err());
+        let r = uninstall(&env.db, &env.dirs, "1", false).unwrap();
+        assert_eq!(r.removed_files, 1, "a.pak");
+        assert!(std::fs::symlink_metadata(env.game().join("Game.exe")).is_ok());
         assert_eq!(std::fs::read(outside.join("kept")).unwrap(), b"kept");
         assert!(Install::get(&env.db, "1").unwrap().is_none());
     }
 
-    #[test]
-    fn obsolete_files_cannot_be_deleted_through_an_escaping_parent() {
+    #[tokio::test]
+    async fn obsolete_files_cannot_be_deleted_through_an_escaping_parent() {
         let env = Env::new("escaping-obsolete", true);
         let outside = env.root.join("outside");
         std::fs::rename(env.game().join("data"), &outside).unwrap();
         crate::platform::link_folder(&outside, &env.game().join("data"));
         let record = InstallRecord::load(&env.dirs, "1").unwrap().unwrap();
-        assert!(remove_obsolete(&record, &env.game(), |_| false).is_err());
+        let keeper = Keeper::new(&env.dirs, "1", &env.game(), &record.files).unwrap();
+        let files = obsolete(&record, |_| false).unwrap();
+        let cancel = CancellationToken::new();
+        let removed = remove_obsolete(&files, &env.game(), &keeper, &cancel, &|| Ok(())).await;
+        assert!(matches!(removed, Err(Error::Refused(_))), "{removed:?}");
         assert!(env.game().join("Game.exe").exists());
         assert_eq!(std::fs::read(outside.join("a.pak")).unwrap(), b"pak");
     }
@@ -1011,6 +1209,227 @@ mod tests {
             "prefix kept by default"
         );
         assert!(Install::get(&env.db, "1").unwrap().is_none());
+    }
+
+    /// A file the person changed since Slatty wrote it (a mod's) stays when the game is
+    /// uninstalled, listed with those kept: Slatty deletes a file only as it left it.
+    #[test]
+    fn uninstall_keeps_a_file_the_person_changed() {
+        let env = Env::new("changed-uninstall", true);
+        std::fs::write(env.game().join("data/a.pak"), b"[FAKE] mod").unwrap();
+        let r = uninstall(&env.db, &env.dirs, "1", false).unwrap();
+        assert_eq!(r.removed_files, 1);
+        assert_eq!(r.kept, ["data/a.pak", "saves/slot1.sav"].map(PathBuf::from));
+        assert_eq!(
+            std::fs::read(env.game().join("data/a.pak")).unwrap(),
+            b"[FAKE] mod"
+        );
+        assert!(!env.game().join("Game.exe").exists());
+        assert!(Install::get(&env.db, "1").unwrap().is_none());
+    }
+
+    /// A file changed after the uninstall listed it (while the prefix was being copied) stays: its
+    /// state is compared right before it is deleted.
+    #[test]
+    fn a_file_changed_once_listed_is_not_deleted() {
+        let env = Env::new("changed-late", true);
+        let as_left = ["Game.exe", "data/a.pak"].map(|p| {
+            let seen = Seen::of(&env.game().join(p)).unwrap();
+            (PathBuf::from(p), seen)
+        });
+        std::fs::write(env.game().join("data/a.pak"), b"[FAKE] mod").unwrap();
+        let mut report = UninstallReport::default();
+        delete_listed(&env.game(), &as_left, &mut report).unwrap();
+        assert_eq!(report.removed_files, 1);
+        assert_eq!(
+            std::fs::read(env.game().join("data/a.pak")).unwrap(),
+            b"[FAKE] mod"
+        );
+    }
+
+    /// Nothing in the record says how the files were (0.2.0 wrote it): any of them may be the
+    /// person's, so uninstalling is refused until a whole check has looked at them, then deletes
+    /// those found right and keeps the others. One cut short leaves it refused: it would delete a
+    /// few files and leave the game. With nothing of them left on the disk, nothing is at stake.
+    #[test]
+    fn a_game_whose_files_were_never_noted_is_not_uninstalled_before_a_check() {
+        let env = Env::new("never-noted", true);
+        let file = InstallRecord::file(&env.dirs, "1");
+        std::fs::write(
+            &file,
+            r#"{"build_id": "b", "version": "1", "language": "en-US", "files":
+                [{"path": "Game.exe", "size": 3}, {"path": "data/a.pak", "size": 3}]}"#,
+        )
+        .unwrap();
+        let refused = || {
+            let refused = uninstall(&env.db, &env.dirs, "1", false).unwrap_err();
+            let told = "verify or update the game first";
+            assert!(refused.to_string().contains(told), "{refused}");
+            assert!(env.game().join("Game.exe").exists());
+            assert!(Install::get(&env.db, "1").unwrap().is_some());
+        };
+        refused();
+
+        // What a check does with the files it finds right: a.pak is the person's.
+        let record = InstallRecord::load(&env.dirs, "1").unwrap().unwrap();
+        let keeper = Keeper::new(&env.dirs, "1", &env.game(), &record.files).unwrap();
+        keeper.note_written(Path::new("Game.exe"));
+        note_files(&env.dirs, "1", &keeper, false);
+        refused();
+        note_files(&env.dirs, "1", &keeper, true);
+        let r = uninstall(&env.db, &env.dirs, "1", false).unwrap();
+        assert_eq!(r.removed_files, 1);
+        assert!(!env.game().join("Game.exe").exists());
+        assert!(env.game().join("data/a.pak").exists());
+
+        let gone = Env::new("never-noted-gone", true);
+        let mut record = InstallRecord::load(&gone.dirs, "1").unwrap().unwrap();
+        record.examined = false;
+        for f in &mut record.files {
+            f.modified = None;
+        }
+        record.save(&gone.dirs, "1").unwrap();
+        std::fs::remove_dir_all(gone.game()).unwrap();
+        assert!(uninstall(&gone.db, &gone.dirs, "1", false).is_ok());
+    }
+
+    /// Gives the file at `path` a format no build knows yet, readable from `readable_from`, and a
+    /// field of its own.
+    fn made_newer(path: &Path, readable_from: u32) -> Vec<u8> {
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        json["format"] = 1000.into();
+        json["readable_from"] = readable_from.into();
+        json["new_field"] = "[FAKE]".into();
+        let raw = serde_json::to_vec(&json).unwrap();
+        std::fs::write(path, &raw).unwrap();
+        raw
+    }
+
+    /// Everything that would rewrite or delete what is kept of game `id`, each refused.
+    async fn refuses_every_change(env: &Env, id: &str) {
+        let newer = |e: Error| {
+            assert!(
+                matches!(&e, Error::Unsupported(m) if m.contains("newer")),
+                "{e}"
+            );
+        };
+        let http = Client::new();
+        let tokens = Tokens {
+            user_id: "1".into(),
+            access_token: crate::secret::Secret::new("[FAKE]"),
+            refresh_token: crate::secret::Secret::new("[FAKE]"),
+            expires_at: i64::MAX,
+        };
+        let (db, dirs, cancel) = (&env.db, &env.dirs, CancellationToken::new());
+        newer(uninstall(db, dirs, id, false).unwrap_err());
+        newer(forget(db, dirs, id).unwrap_err());
+        if crate::store::epic_app(id).is_some() {
+            use crate::epic::install;
+            let repaired = install::check(db, dirs, &http, id, true, &|_| {}, cancel.clone()).await;
+            newer(repaired.unwrap_err());
+            newer(
+                install::update(db, dirs, &http, id, &|_| {}, cancel)
+                    .await
+                    .unwrap_err(),
+            );
+        } else {
+            let repaired = check(db, dirs, &http, &tokens, id, true, &|_| {}, cancel.clone()).await;
+            newer(repaired.unwrap_err());
+            for change in [
+                Change::Update,
+                Change::Build("2".into()),
+                Change::Language("fr-FR".into()),
+                Change::Dlcs(vec!["2".into()]),
+            ] {
+                let changed = reconfigure(
+                    db,
+                    dirs,
+                    &http,
+                    &tokens,
+                    id,
+                    change,
+                    &|_| {},
+                    cancel.clone(),
+                )
+                .await;
+                newer(changed.unwrap_err());
+            }
+            let install = Install::get(db, id).unwrap().unwrap();
+            let supervisor = Path::new("/unused");
+            let setup =
+                crate::setup::run(dirs, &http, &tokens, &install, supervisor, true, &|_| {}).await;
+            newer(setup.map(|_| ()).unwrap_err());
+        }
+        assert!(auto_update_candidates(db, dirs).unwrap().is_empty());
+    }
+
+    /// A record a newer Slatty wrote, saying this one may read it: read, never rewritten nor
+    /// deleted, with everything that would refused before anything changes.
+    #[tokio::test]
+    async fn a_newer_record_is_read_and_never_rewritten() {
+        let env = Env::new("newer-record", true);
+        let file = InstallRecord::file(&env.dirs, "1");
+        let raw = made_newer(&file, 1);
+        let record = InstallRecord::load(&env.dirs, "1").unwrap().unwrap();
+        assert_eq!(record.files.len(), 2);
+        refuses_every_change(&env, "1").await;
+        assert!(record.save(&env.dirs, "1").is_err());
+        // Verifying reads the game all the same, and notes nothing over it.
+        let keeper = Keeper::new(&env.dirs, "1", &env.game(), &[]).unwrap();
+        keeper.note_written(Path::new("Game.exe"));
+        note_files(&env.dirs, "1", &keeper, true);
+        assert_eq!(std::fs::read(&file).unwrap(), raw);
+        assert!(env.game().join("Game.exe").exists());
+        assert!(Install::get(&env.db, "1").unwrap().is_some());
+    }
+
+    /// One that does not let this build read it is not read, and kept.
+    #[tokio::test]
+    async fn a_newer_record_that_cannot_be_read_is_refused_and_kept() {
+        let env = Env::new("unreadable-record", true);
+        let file = InstallRecord::file(&env.dirs, "1");
+        let raw = made_newer(&file, 1000);
+        let refused = InstallRecord::load(&env.dirs, "1").unwrap_err();
+        assert!(matches!(refused, Error::Unsupported(_)), "{refused}");
+        refuses_every_change(&env, "1").await;
+        assert_eq!(std::fs::read(&file).unwrap(), raw);
+    }
+
+    /// An Epic game has two files: the stricter decides, whichever it is.
+    #[tokio::test]
+    async fn an_epic_game_takes_the_stricter_of_its_two_files() {
+        for newer_record in [true, false] {
+            let env = Env::new(&format!("epic-newer-{newer_record}"), true);
+            let install = Install {
+                game_id: "epic-Fake".into(),
+                ..Install::get(&env.db, "1").unwrap().unwrap()
+            };
+            install.save(&env.db).unwrap();
+            Install::remove(&env.db, "1").unwrap();
+            let record = InstallRecord::load(&env.dirs, "1").unwrap().unwrap();
+            record.save(&env.dirs, "epic-Fake").unwrap();
+            let kept = env.dirs.data.join("epic/epic-Fake.json");
+            std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+            std::fs::write(
+                &kept,
+                r#"{"app_name": "Fake", "namespace": "n", "catalog_item_id": "c",
+                    "build_version": "1", "launch_exe": "Game.exe", "launch_command": ""}"#,
+            )
+            .unwrap();
+            let access = || installer::access(&env.dirs, "epic-Fake");
+            assert_eq!(access().unwrap(), Access::Write);
+            let file = match newer_record {
+                true => InstallRecord::file(&env.dirs, "epic-Fake"),
+                false => kept,
+            };
+            let raw = made_newer(&file, 1);
+            assert_eq!(access().unwrap(), Access::ReadOnly);
+            refuses_every_change(&env, "epic-Fake").await;
+            assert_eq!(std::fs::read(&file).unwrap(), raw);
+            made_newer(&file, 1000);
+            assert!(matches!(access(), Err(Error::Unsupported(_))));
+        }
     }
 
     /// A game folder moved to another disk and linked back (a junction on Windows): uninstalling

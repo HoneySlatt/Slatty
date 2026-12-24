@@ -3,6 +3,7 @@
 
 mod download;
 mod job;
+mod keeper;
 pub mod linux;
 mod plan;
 mod record;
@@ -10,10 +11,13 @@ pub mod zip;
 
 pub use download::*;
 pub use job::*;
+pub(crate) use keeper::Keeper;
+pub use keeper::{Copies, Seen};
 pub use plan::*;
 pub use record::*;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
@@ -57,6 +61,9 @@ pub enum InstallEvent {
         resumed: bool,
     },
     Progress(Progress),
+    /// Files the person may have changed or added, copied before a resumed install replaced them
+    /// in the folder it had already put in place; told whether the install then ends or not.
+    Copied(Copies),
     Finished {
         path: PathBuf,
         support_files: usize,
@@ -83,6 +90,7 @@ pub async fn install(
             req.game_id
         )));
     }
+    check_writable(dirs, &req.game_id)?;
     let previous = InstallJob::load(db, &req.game_id)?;
     // Refused before a restart deletes anything.
     let linux_build = match previous.as_ref().filter(|_| !req.restart) {
@@ -181,6 +189,7 @@ pub async fn install(
 
     let progress = |p| emit(InstallEvent::Progress(p));
     let resumed_published = published_unregistered(job_resumed, &partial, &target, &req.game_id);
+    let keeper = Keeper::new(dirs, &req.game_id, &target, &[])?;
     // What was written: the game's files, GOG's support files, links left out.
     let result = async {
         // A folder already where the game goes is refused by the download below, unmarked.
@@ -205,12 +214,13 @@ pub async fn install(
                 free_space: &free_space,
             };
             let skipped = if resumed_published {
-                dl.check_installed(&set, &target, true).await?;
+                dl.check_game(&set, &target, true, Some(&keeper)).await?;
                 0
             } else {
                 dl.run(&set, &partial, &target).await?
             };
-            return Ok::<_, Error>((set.recorded_files(), 0, skipped));
+            let files = keeper.as_written(set.recorded_files());
+            return Ok::<_, Error>((files, 0, skipped));
         }
         let source = galaxy::GogContent::new(http.clone(), tokens.clone(), dirs);
         let set = collect_files(&source, &plan.depots).await?;
@@ -220,18 +230,15 @@ pub async fn install(
             progress: &progress,
             free_space: &free_space,
         };
-        if resumed_published {
-            // Interrupted between publishing the folder and registering the game: its files are
-            // checked where they now are.
-            dl.check_installed(&set, &target, true).await?;
-        } else {
-            dl.run(&set, &partial, &target).await?;
-        }
-        dl.check_installed(&set.support_set(), &support_dir(dirs, &req.game_id), true)
-            .await?;
-        Ok((recorded_files(&set), set.support.len(), set.skipped_links))
+        let partial = (!resumed_published).then_some(partial.as_path());
+        let support = support_dir(dirs, &req.game_id);
+        let files = place_windows(&dl, &set, partial, &target, &support, &keeper).await?;
+        Ok((files, set.support.len(), set.skipped_links))
     }
     .await;
+    if let Some(copies) = keeper.copies() {
+        emit(InstallEvent::Copied(copies));
+    }
     // Registering fails like downloading does (a full data disk): never left as cut off, which
     // would have it resumed as if GOG had stopped answering.
     let registered = result.and_then(|(files, support_files, skipped_links)| {
@@ -243,6 +250,7 @@ pub async fn install(
             dlcs: plan.selected_dlcs(),
             setup_build: None,
             setup_failures: 0,
+            examined: true,
             files,
         }
         .save(dirs, &req.game_id)?;
@@ -287,6 +295,28 @@ pub async fn install(
         dependencies: plan.meta.dependencies.clone(),
     });
     Ok(install)
+}
+
+/// Downloads the files of a Windows build into `partial`, then puts them in place at `target`, or
+/// checks them there when an install cut off since had (`partial` is `None`), then downloads GOG's
+/// support files. The files as written: their state is taken as soon as they are in place, as the
+/// person may change them while the support files download.
+async fn place_windows<S: galaxy::ContentSource>(
+    dl: &Download<'_, S>,
+    set: &FileSet,
+    partial: Option<&Path>,
+    target: &Path,
+    support: &Path,
+    keeper: &Arc<Keeper>,
+) -> Result<Vec<RecordedFile>> {
+    match partial {
+        Some(partial) => dl.run(set, partial, target).await?,
+        None => drop(dl.check_game(set, target, true, Some(keeper)).await?),
+    }
+    let files = keeper.as_written(recorded_files(set));
+    dl.check_installed(&set.support_set(), support, true)
+        .await?;
+    Ok(files)
 }
 
 /// Forgets an interrupted install to start it again. Its partial folder must go first: left in
