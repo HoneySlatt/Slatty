@@ -9,8 +9,8 @@ rules the code depends on, which apply to everyone.
 ## Development environment
 
 ```sh
-nix develop      # Rust toolchain, umu-launcher, bubblewrap, Comet, graphics libraries, udev
-                 # (gamepads), cargo-deny and lychee
+nix develop      # Rust toolchain, mold (a fast linker), umu-launcher, bubblewrap, Comet, graphics
+                 # libraries, udev (gamepads), cargo-deny and lychee
 cargo build --workspace
 nix develop .#windows -c cargo check --workspace    # the Windows build, from Linux
 ```

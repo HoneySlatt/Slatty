@@ -121,6 +121,8 @@
             clippy
             rust-analyzer
             pkg-config
+            # Links faster after each change (docs/measurements.md).
+            mold
             sqlite
             comet-gog
             umu-launcher
@@ -135,6 +137,9 @@
           ];
           buildInputs = runtimeLibs pkgs;
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
+          # mold links what is built for Linux, in this shell only: a build outside it keeps
+          # rustc's own linker, and so does the package. A `RUSTFLAGS` of one's own replaces it.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=mold";
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
           SLATTY_GALAXY_COMMUNICATION = "${galaxyCommunication pkgs}/share/slatty/GalaxyCommunication.exe";
           shellHook = ''

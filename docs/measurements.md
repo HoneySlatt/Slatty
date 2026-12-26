@@ -236,3 +236,16 @@ in all, against a budget of 20 ([quality bar](ROADMAP.md#quality-bar)). The run 
 | The Windows build (`cargo check`) | 5 min 00 s |
 | The Nix package (`nix build`, every crate built again in Nix's sandbox) | 9 min 53 s |
 | The build | 1 min 10 s |
+
+## Linking with mold, 2026-12-26
+
+`cargo test --workspace --no-run` on a Ryzen 7 7800X3D, debug builds with line tables only, the
+target directory compressed by btrfs: from nothing, once, then after a change of
+`crates/app/src/lib.rs`, three times.
+
+| Linker | From nothing | After a change | `target` |
+|---|---|---|---|
+| rustc's own | 134.1 s | 5.3, 5.3 and 5.3 s | 3.1 GB |
+| mold 2.42.1 | 130.6 s | 2.0, 2.1 and 2.5 s | 3.1 GB |
+
+mold came second, after the same build with rustc's own linker.
