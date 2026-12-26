@@ -36,6 +36,9 @@ cargo test --workspace
 cargo build --workspace                   # last: tests and clippy do not rebuild the binaries
 ```
 
+A debug build keeps only the debug information that a backtrace needs. To read variables in a
+debugger, build with `cargo build --profile debugging`, into `target/debugging`.
+
 `scripts/check.sh` says at its head what it runs, in four parts: Linux, Windows (built from Linux,
 the core's tests under Wine), the Nix package and the documents: their links, and the length of
 the two files every agent reads at each session, `AGENTS.md` (at most 1,500 words) and
